@@ -1,0 +1,9 @@
+#arrifyPlayback {
+  padding-block-start: 24px;
+}
+#arrifyPlayback > h2 {
+  margin-block: 0;
+}
+#arrifyPlayback > .panel-subtitle {
+  margin-block: 6px 14px;
+}

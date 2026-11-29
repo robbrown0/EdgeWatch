@@ -5,6 +5,7 @@ After=network-online.target edgewatch-agent.service
 Wants=network-online.target edgewatch-agent.service
 
 [Service]
+EnvironmentFile=-/etc/edgewatch/arrify.env
 Type=simple
 User=edgewatch
 Group=edgewatch

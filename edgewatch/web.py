@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .arrify import Playback
 from .config import load_config
 from .control import ControlStorage
 from .storage import Storage, read_json
@@ -150,13 +151,16 @@ def create_app(config_path: str | None = None) -> FastAPI:
     control.initialize()
     artwork_dir = config.runtime_dir / "artwork"
 
+    arrify = Playback.configured()
     app = FastAPI(
+        lifespan=arrify.lifespan,
         title="EdgeWatch",
         version="0.5.5",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
     )
+    arrify.register(app)
     app.state.config = config
     app.state.storage = storage
     app.state.control = control

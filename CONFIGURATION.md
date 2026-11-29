@@ -199,3 +199,12 @@ api_token = "READ_ONLY_TOKEN"
 sudo /opt/edgewatch/current/scripts/edgewatch-ctl.sh test
 sudo /opt/edgewatch/current/scripts/edgewatch-ctl.sh restart
 ```
+
+### Arrify now playing
+
+The web service polls the read-only Arrify integration once every five seconds while configured.
+Set `ARRIFY_BASE_URL` in the web service environment. Put the dedicated
+`ARRIFY_EDGEWATCH_TOKEN` assignment in a root-owned mode-0600
+`/etc/edgewatch/arrify.env` on the EdgeWatch host. Restart edgewatch-web after provisioning
+or rotating it. Without the token the poller is idle and the panel stays hidden.
+Playback and artwork are available through the same protected dashboard as Plex.
