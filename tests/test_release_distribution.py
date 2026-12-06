@@ -84,6 +84,7 @@ class FullPackageTests(unittest.TestCase):
             (root / 'edgewatch').mkdir(parents=True)
             (root / 'scripts').mkdir()
             (root / 'edgewatch/serve.py').write_text('pass\n')
+            (root / 'MAP_ASSET_REFERENCE.txt').write_text('Optional map guidance\n')
             (root / 'scripts/install.sh').write_text('#!/bin/bash\ntrue\n')
             (root / 'edgewatch/session.db').write_text('private')
             (root / '.env').write_text('private')
@@ -94,4 +95,5 @@ class FullPackageTests(unittest.TestCase):
                 names = [member.name for member in tar.getmembers()]
                 self.assertTrue(any(name.endswith('/scripts/install.sh') for name in names))
                 self.assertTrue(any(name.endswith('/MANIFEST.sha256') for name in names))
+                self.assertTrue(any(name.endswith('/MAP_ASSET_REFERENCE.txt') for name in names))
                 self.assertFalse(any(name.endswith(('.db', '.env', 'secrets.toml', '.pmtiles')) for name in names))

@@ -27,7 +27,7 @@ def build(root: Path, output: Path) -> Path:
         if path.suffix in EXCLUDED_SUFFIXES or path.name.endswith(('-wal', '-shm')):
             continue
         if len(relative.parts) == 1:
-            if path.suffix not in {'.md', '.toml', '.lock', '.json'} and path.name not in {'LICENSE', 'VERSION', 'REVISION', '.gitignore'}:
+            if path.suffix not in {'.md', '.toml', '.lock', '.json'} and path.name not in {'LICENSE', 'VERSION', 'REVISION', '.gitignore', 'MAP_ASSET_REFERENCE.txt'}:
                 continue
             if path.name in {'MANIFEST.sha256', 'FILE_MANIFEST.sha256', 'secrets.toml', 'site.toml'}:
                 continue
