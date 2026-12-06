@@ -197,6 +197,12 @@ class CollectorContractTests(unittest.TestCase):
             self.assertEqual(sample["public_peers"], 1)
             self.assertIsInstance(sample["risk_score"], int)
 
+    def test_missing_or_unreadable_optional_haproxy_config_is_not_fatal(self):
+        collector = object.__new__(Collector)
+        for error in (FileNotFoundError(), PermissionError()):
+            with self.subTest(error=type(error).__name__), patch("edgewatch.collector._read_text", side_effect=error):
+                self.assertEqual(collector._tcp_proxy_paths(), [])
+
     def test_failed_listener_scan_keeps_socket_direction_unknown(self):
         collector = object.__new__(Collector)
         collector.config = SimpleNamespace(

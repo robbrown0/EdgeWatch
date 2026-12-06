@@ -119,7 +119,8 @@ if (( node_major < 18 )); then
     "https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-${node_arch}.tar.xz" -o "$NODE_ARCHIVE"
   printf '%s  %s\n' "$node_sha" "$NODE_ARCHIVE" | sha256sum --check --status || fail 'Node.js archive checksum mismatch.'
   install -d -o root -g edgewatch -m 0750 "$RELEASE_DIR/tools/node"
-  tar -xJf "$NODE_ARCHIVE" --no-same-owner --strip-components=1 -C "$RELEASE_DIR/tools/node"
+  tar -xJf "$NODE_ARCHIVE" --no-same-owner --strip-components=1 -C "$RELEASE_DIR/tools/node" \
+    "node-v22.23.5-linux-${node_arch}/bin/node" "node-v22.23.5-linux-${node_arch}/LICENSE"
   rm -f -- "$NODE_ARCHIVE"
   NODE_ARCHIVE=""
   chown -R root:edgewatch "$RELEASE_DIR/tools"
@@ -188,6 +189,8 @@ for _attempt in {1..90}; do
   sleep 1
 done
 if (( ! healthy )); then
+  PYTHONPATH="$CURRENT_LINK" "$CURRENT_LINK/venv/bin/python" "$CURRENT_LINK/scripts/verify-install.py" || true
+  journalctl -u edgewatch-agent -u edgewatch-web -n 40 --no-pager || true
   systemctl --no-pager --full status edgewatch-agent edgewatch-web edgewatch-monitor-users edgewatch-admin.socket edgewatch-attribution.socket || true
   fail 'The new installation failed acceptance checks.'
 fi

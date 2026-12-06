@@ -47,7 +47,8 @@ def verify(config_path: str) -> None:
     with urllib.request.urlopen('http://127.0.0.1:8766/healthz', timeout=3) as response:
         if response.status != 200:
             raise RuntimeError('User-roster health check failed')
-    subprocess.run(['systemctl', 'is-active', '--quiet', 'edgewatch-agent', 'edgewatch-web', 'edgewatch-monitor-users', 'edgewatch-admin.socket', 'edgewatch-attribution.socket'], check=True)
+    for unit in ('edgewatch-agent', 'edgewatch-web', 'edgewatch-monitor-users', 'edgewatch-admin.socket', 'edgewatch-attribution.socket'):
+        subprocess.run(['systemctl', 'is-active', '--quiet', unit], check=True, timeout=5)
 
 
 def main() -> int:
@@ -57,7 +58,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         verify(args.config)
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         if not args.quiet:
             print(f'Installation acceptance failed: {exc}')
         return 1

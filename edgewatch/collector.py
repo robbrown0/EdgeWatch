@@ -1732,7 +1732,11 @@ class Collector:
         """Read simple HAProxy TCP frontends and their default backend endpoints."""
         listeners, targets = {}, {}
         section = name = ""
-        for line in _read_text(Path("/etc/haproxy/haproxy.cfg")).splitlines():
+        try:
+            lines = _read_text(Path("/etc/haproxy/haproxy.cfg")).splitlines()
+        except OSError:
+            return []
+        for line in lines:
             words = line.partition("#")[0].split()
             if not words:
                 continue
