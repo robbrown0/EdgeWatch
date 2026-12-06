@@ -1,7 +1,18 @@
 # EdgeWatch product website
 
-Buildless static website for https://www.edgewatch.cc. The product copy and installation steps describe the reconciled 0.6.1 R9 full distribution.
+Static, six-page website for https://www.edgewatch.cc:
 
-Serve this directory with a static server for local review. Production retains the existing `/api/v1/contact` backend, security headers, social-card assets, canonical redirect, and hosting configuration. Contact tests should mock that endpoint; do not send real mail as part of automated UI checks.
+- `/` — introduction and explorable example workspace
+- `/product/` — monitoring coverage and integrations
+- `/security/` — access, privilege boundaries, and limitations
+- `/install/` — full-server setup and existing-installation guidance
+- `/releases/` — current and earlier public releases
+- `/contact/` — the existing contact service
 
-Deployment copies `style.css`, `app.js`, and `icon.svg` first, then atomically replaces `index.html`. Preserve a protected backup of the prior site. Existing `/assets`, `.well-known`, `404.html`, sitemap and other hosting files are retained. The page links to GitHub rather than a direct package-download endpoint.
+Edit the page copy and shared layout in `build.py`, then run `python3 website/build.py`. Styles, interaction code, brand mark, fonts, and social artwork live in `assets/`. The fonts are self-hosted; their OFL licenses are included. No framework, dependency installation, or runtime build is required.
+
+Serve `website/` with a static server for local review. Test contact behavior by intercepting `/api/v1/contact`; automated UI checks must not send real mail.
+
+Production uses Caddy at `/var/www/edgewatch-site`. Back up the live site, copy the new assets and page directories first, and replace the root `index.html` atomically last. Retain existing `.well-known` data, service endpoints, and legacy assets needed by cached pages. The HTTPS/authentication configuration belongs to the host and is not changed by this website.
+
+The copy describes the published 0.6.1 R9 full distribution. Changes to this website do not create a new application release.
