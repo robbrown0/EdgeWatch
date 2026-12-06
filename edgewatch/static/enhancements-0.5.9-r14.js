@@ -1543,7 +1543,7 @@
       container.appendChild(renderLandingPagePanel(payload));
       container.appendChild(renderNotificationProviderPanel(payload));
       container.appendChild(renderReputationProvidersPanel(payload));
-      
+
       container.appendChild(renderConsolePreferencesPanel());
 
       const vault = node("section", "edgewatch-management-panel edgewatch-credential-vault");
