@@ -3,13 +3,17 @@ set -Eeuo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "Run with sudo." >&2; exit 1; }
 purge="${1:-}"
-systemctl disable --now edgewatch-agent.service edgewatch-web.service edgewatch-monitor-users.service edgewatch-geoip-update.timer 2>/dev/null || true
+systemctl disable --now edgewatch-agent.service edgewatch-web.service edgewatch-monitor-users.service edgewatch-geoip-update.timer edgewatch-admin.socket edgewatch-attribution.socket 2>/dev/null || true
 rm -f \
   /etc/systemd/system/edgewatch-agent.service \
   /etc/systemd/system/edgewatch-web.service \
   /etc/systemd/system/edgewatch-monitor-users.service \
   /etc/systemd/system/edgewatch-geoip-update.service \
-  /etc/systemd/system/edgewatch-geoip-update.timer
+  /etc/systemd/system/edgewatch-geoip-update.timer \
+  /etc/systemd/system/edgewatch-admin.socket \
+  /etc/systemd/system/edgewatch-admin@.service \
+  /etc/systemd/system/edgewatch-attribution.socket \
+  /etc/systemd/system/edgewatch-attribution@.service
 systemctl daemon-reload
 rm -rf /opt/edgewatch /run/edgewatch
 if [[ "$purge" == "--purge" ]]; then

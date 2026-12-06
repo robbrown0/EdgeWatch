@@ -1,0 +1,3 @@
+# Private environment overlay for EdgeWatch.
+# The installer creates this neutral file only when one does not already exist.
+# Copy selected entries from site.toml.example and keep the live file out of Git.

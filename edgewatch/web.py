@@ -15,6 +15,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import __asset_cache_key__, __build__, __revision__, __version__, release_monitor
+from .admin_client import AdminHelperError, request_admin_helper
+from .arrify import Playback
+from .auth import ADMIN_ROLE, VIEWER_ROLE, AuthContext, auth_context
 from .config import load_config
 from .control import ControlStorage
 from .storage import Storage, read_json
@@ -45,6 +49,93 @@ class FindingAcknowledgementChange(BaseModel):
     acknowledged: bool
 
 
+class ProtectionPolicyChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rule_id: str = Field(min_length=1, max_length=120)
+    enabled: bool
+    threshold: int = Field(ge=1, le=1000)
+    window_seconds: int = Field(ge=60, le=86400)
+    block_seconds: int = Field(ge=60, le=31536000)
+
+
+class ProtectionBlockChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ip: str = Field(min_length=3, max_length=64)
+    block_seconds: int | None = Field(default=86400, ge=60, le=31536000)
+    reason: str = Field(default="Administrator manual block", max_length=500)
+
+
+class ProtectionAllowChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ip: str = Field(min_length=3, max_length=64)
+    allow_seconds: int | None = Field(default=None, ge=60, le=31536000)
+    reason: str = Field(default="Administrator override", max_length=500)
+
+
+class ProtectionIpChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ip: str = Field(min_length=3, max_length=64)
+    reason: str = Field(default="Administrator action", max_length=500)
+
+class IntelligentBlockingConfigChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: str = Field(pattern="^(disabled|shadow|enforce)$")
+    reputation_kill_switch: bool = False
+    max_reputation_contribution: int = Field(default=30, ge=0, le=30)
+    max_auto_block_seconds: int = Field(default=604800)
+    max_evidence_age_seconds: int = Field(default=86400, ge=300, le=604800)
+    require_corroboration: bool = True
+    allow_delayed_extension: bool = True
+    allow_30_day_blocks: bool = False
+
+
+class LandingPageChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hostname: str = Field(min_length=1, max_length=253)
+    entra_redirect_confirmed: bool = False
+
+
+class SecretRevealChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=64)
+
+
+class NotificationTestChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class DeviceAliasChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    address: str = Field(min_length=3, max_length=64)
+    canonical_name: str = Field(min_length=1, max_length=200)
+
+
+class DeviceAliasRemoveChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    address: str = Field(min_length=3, max_length=64)
+
+
+class ReputationQueryChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ip: str = Field(min_length=3, max_length=64)
+    force: bool = False
+    providers: list[str] | None = Field(default=None, max_length=4)
+
+
+class AdminConfigChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    site_toml: str = Field(max_length=65_536)
+    secret_updates: dict[str, str] = Field(default_factory=dict)
+    clear_secrets: list[str] = Field(default_factory=list, max_length=8)
+    landing_page: LandingPageChange | None = None
+
+
 def _allowed_origin_host(hostname: str, allowed_hosts: tuple[str, ...]) -> bool:
     normalized = hostname.lower().rstrip(".")
     for candidate in allowed_hosts:
@@ -56,10 +147,11 @@ def _allowed_origin_host(hostname: str, allowed_hosts: tuple[str, ...]) -> bool:
     return False
 
 
-def _validate_mutation_request(request: Request, allowed_hosts: tuple[str, ...]) -> None:
-    if request.headers.get("x-edgewatch-action") != "finding-acknowledgement":
-        raise HTTPException(status_code=403, detail="Action header is required")
-
+def _validate_mutation_request(
+    request: Request,
+    allowed_hosts: tuple[str, ...],
+    maximum_bytes: int = 4096,
+) -> None:
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "application/json":
         raise HTTPException(status_code=415, detail="Content-Type must be application/json")
@@ -67,7 +159,7 @@ def _validate_mutation_request(request: Request, allowed_hosts: tuple[str, ...])
     content_length = request.headers.get("content-length")
     if content_length:
         try:
-            if int(content_length) > 4096:
+            if int(content_length) > maximum_bytes:
                 raise HTTPException(status_code=413, detail="Request body is too large")
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="Invalid Content-Length") from exc
@@ -85,23 +177,29 @@ def _validate_mutation_request(request: Request, allowed_hosts: tuple[str, ...])
         raise HTTPException(status_code=403, detail="HTTPS origin is required")
 
 
+def _request_auth(request: Request) -> AuthContext:
+    # oauth2-proxy maps the Entra roles claim to X-Auth-Request-Groups.
+    # Caddy removes client-supplied copies before forward_auth repopulates them.
+    try:
+        return auth_context(request.headers)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
 def _authenticated_actor(request: Request) -> str:
-    # These headers are emitted by oauth2-proxy when set_xauthrequest is enabled.
-    # Caddy must remove client-supplied copies before forward_auth repopulates them.
-    values = [
-        request.headers.get("x-auth-request-email"),
-        request.headers.get("x-auth-request-preferred-username"),
-        request.headers.get("x-auth-request-user"),
-    ]
-    identity = next((str(value).strip() for value in values if value and str(value).strip()), "")
-    if not identity:
-        raise HTTPException(status_code=401, detail="Authenticated identity header is missing")
-    if len(identity) > 254 or any(ord(character) < 32 for character in identity):
-        raise HTTPException(status_code=400, detail="Authenticated identity header is invalid")
-    return identity.lower() if "@" in identity else identity
+    return _request_auth(request).actor
 
 
-def _identity_metadata(config: object) -> dict[str, object]:
+def _require_admin(request: Request) -> AuthContext:
+    context = _request_auth(request)
+    if context.role != ADMIN_ROLE:
+        raise HTTPException(status_code=403, detail="EdgeWatch.Admin role is required")
+    return context
+
+
+def _identity_metadata(config: object, context: AuthContext | None = None) -> dict[str, object]:
     identity = getattr(config, "identity", None)
 
     def text(name: str, default: str = "", limit: int = 240) -> str:
@@ -122,10 +220,33 @@ def _identity_metadata(config: object) -> dict[str, object]:
         "session_lifetime": text("session_lifetime", limit=120),
         "session_refresh": text("session_refresh", limit=120),
     }
+    payload["accepted_roles"] = [ADMIN_ROLE, VIEWER_ROLE]
+    payload["role"] = context.role if context else ""
+    payload["is_admin"] = bool(context and context.role == ADMIN_ROLE)
     payload["configured"] = any(
         payload[key]
         for key in ("directory_name", "tenant_id", "client_id")
     )
+    return payload
+
+
+def _admin_helper_request(payload: dict[str, object], socket_path: str = "/run/edgewatch-admin.sock") -> dict[str, object]:
+    try:
+        return request_admin_helper(payload, socket_path)
+    except AdminHelperError as exc:
+        message = str(exc)
+        status = 400 if message and "unavailable" not in message.lower() and "response is too large" not in message.lower() else 503
+        raise HTTPException(status_code=status, detail=message or "Administrative helper is unavailable") from exc
+
+
+def _transaction_payload(config: object, transaction_id: str) -> dict[str, object]:
+    if not re.fullmatch(r"[0-9a-f]{32}", transaction_id):
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    path = config.data_dir / "control" / "admin-transactions" / f"{transaction_id}.json"
+    try:
+        payload = read_json(path)
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail="Transaction not found") from exc
     return payload
 
 
@@ -149,14 +270,19 @@ def create_app(config_path: str | None = None) -> FastAPI:
     control = ControlStorage(config.data_dir / "control" / "edgewatch-control.db")
     control.initialize()
     artwork_dir = config.runtime_dir / "artwork"
+    index_template = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
 
+    arrify = Playback.configured()
     app = FastAPI(
+        lifespan=arrify.lifespan,
         title="EdgeWatch",
-        version="0.5.5",
+        version=__version__,
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
     )
+    arrify.register(app)
+    release_monitor.register(app)
     app.state.config = config
     app.state.storage = storage
     app.state.control = control
@@ -165,35 +291,61 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def headers_and_request_policy(request: Request, call_next):
-        mutation_allowed = (
-            request.method == "POST"
-            and request.url.path == "/api/v1/finding-acknowledgements"
-        )
-        if request.method not in {"GET", "HEAD"} and not mutation_allowed:
+        path_name = request.url.path
+        public_path = path_name == "/healthz" or path_name == "/favicon.svg" or path_name.startswith("/static/")
+        mutations = {
+            "/api/v1/finding-acknowledgements": ("finding-acknowledgement", 4096),
+            "/api/v1/admin/config/validate": ("admin-config-validate", 131072),
+            "/api/v1/admin/config/apply": ("admin-config-apply", 131072),
+            "/api/v1/admin/secrets/reveal": ("admin-secret-reveal", 4096),
+            "/api/v1/admin/notifications/test": ("admin-notification-test", 4096),
+            "/api/v1/admin/reputation/query": ("admin-reputation-query", 4096),
+            "/api/v1/admin/reputation/diagnostics": ("admin-reputation-diagnostics", 2048),
+            "/api/v1/admin/protection/policy": ("protection-policy", 4096),
+            "/api/v1/admin/protection/block": ("protection-block", 4096),
+            "/api/v1/admin/protection/allow": ("protection-allow", 4096),
+            "/api/v1/admin/protection/unblock": ("protection-unblock", 4096),
+            "/api/v1/admin/protection/exception/remove": ("protection-exception-remove", 4096),
+            "/api/v1/admin/protection/intelligent/config": ("protection-intelligent-config-update", 4096),
+            "/api/v1/admin/connections/device-alias": ("device-alias-set", 4096),
+            "/api/v1/admin/connections/device-alias/remove": ("device-alias-remove", 4096),
+        }
+        mutation = mutations.get(path_name) if request.method == "POST" else None
+        if request.method not in {"GET", "HEAD"} and mutation is None:
             response = JSONResponse({"detail": "Method not allowed"}, status_code=405)
         else:
-            if mutation_allowed:
-                try:
-                    _validate_mutation_request(request, tuple(config.allowed_hosts))
+            try:
+                if not public_path:
+                    _request_auth(request)
+                if mutation is not None:
+                    expected_action, maximum = mutation
+                    if request.headers.get("x-edgewatch-action") != expected_action:
+                        raise HTTPException(status_code=403, detail="Action header is required")
+                    _validate_mutation_request(request, tuple(config.allowed_hosts), maximum)
                     body = await request.body()
-                    if len(body) > 4096:
+                    if len(body) > maximum:
                         raise HTTPException(status_code=413, detail="Request body is too large")
-                except HTTPException as exc:
-                    response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
-                else:
-                    response = await call_next(request)
+            except HTTPException as exc:
+                response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
             else:
                 response = await call_next(request)
         _security_headers(response)
         if request.url.path == "/api/v1/map/basemap.pmtiles":
             response.headers["Cache-Control"] = "private, max-age=86400"
-        elif request.url.path.startswith("/api/") or request.url.path == "/healthz":
+        elif request.url.path == "/" or request.url.path.startswith("/api/") or request.url.path == "/healthz":
             response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
-    async def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
+    async def index() -> Response:
+        rendered = (
+            index_template
+            .replace("__EDGEWATCH_VERSION__", __version__)
+            .replace("__EDGEWATCH_REVISION__", __revision__)
+            .replace("__EDGEWATCH_BUILD__", __build__)
+            .replace("__EDGEWATCH_ASSET_CACHE_KEY__", __asset_cache_key__)
+        )
+        return Response(rendered, media_type="text/html")
 
     @app.api_route("/favicon.svg", methods=["GET", "HEAD"], include_in_schema=False)
     async def favicon() -> FileResponse:
@@ -320,7 +472,10 @@ def create_app(config_path: str | None = None) -> FastAPI:
         return JSONResponse(
             {
                 "status": "ok" if healthy else "degraded",
-                "version": "0.5.5",
+                "version": __version__,
+                "revision": __revision__,
+                "build": __build__,
+                "asset_cache_key": __asset_cache_key__,
                 "snapshot_exists": snapshot_exists,
                 "snapshot_age_seconds": snapshot_age,
             },
@@ -329,8 +484,392 @@ def create_app(config_path: str | None = None) -> FastAPI:
 
     @app.api_route("/api/v1/identity", methods=["GET", "HEAD"], include_in_schema=False)
     async def identity_metadata(request: Request) -> JSONResponse:
-        _authenticated_actor(request)
-        return JSONResponse(_identity_metadata(config))
+        context = _request_auth(request)
+        return JSONResponse(_identity_metadata(config, context))
+
+
+    @app.get("/api/v1/viewer/summary", include_in_schema=False)
+    async def viewer_summary(
+        request: Request,
+        scope: str = Query(default="active", pattern="^(active|recent)$"),
+        connection_limit: int = Query(default=75, ge=1, le=75),
+        activity_limit: int = Query(default=12, ge=1, le=25),
+    ) -> JSONResponse:
+        _request_auth(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {
+                "action": "viewer-summary",
+                "scope": scope,
+                "connection_limit": connection_limit,
+                "activity_limit": activity_limit,
+            },
+        )
+        return JSONResponse(payload)
+
+    @app.get("/api/v1/viewer/connections/{connection_id}", include_in_schema=False)
+    async def viewer_connection_detail(connection_id: str, request: Request) -> JSONResponse:
+        _request_auth(request)
+        if not re.fullmatch(r"conn_[0-9a-f]{20}", connection_id):
+            raise HTTPException(status_code=404, detail="Connection not found")
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {"action": "viewer-connection-detail", "connection_id": connection_id},
+        )
+        return JSONResponse(payload)
+
+    @app.get("/api/v1/viewer/protection/records/{kind}", include_in_schema=False)
+    async def viewer_protection_records(request: Request, kind: str, before: int = Query(default=0, ge=0)) -> JSONResponse:
+        _request_auth(request)
+        if kind not in {"active", "day", "assisted"}:
+            raise HTTPException(status_code=404, detail="Unknown record group")
+        payload = await asyncio.to_thread(_admin_helper_request, {
+            "action": "viewer-protection-records", "kind": kind, "before": before,
+        })
+        return JSONResponse(payload)
+
+    @app.get("/api/v1/viewer/protection/activity", include_in_schema=False)
+    async def viewer_protection_activity(
+        request: Request,
+        limit: int = Query(default=12, ge=1, le=50),
+        cursor: str | None = Query(default=None, min_length=1, max_length=32),
+    ) -> JSONResponse:
+        _request_auth(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {"action": "viewer-protection-activity", "limit": limit, "cursor": cursor},
+        )
+        return JSONResponse(payload)
+
+    @app.api_route("/api/v1/admin/protection", methods=["GET", "HEAD"], include_in_schema=False)
+    async def protection_status(request: Request) -> JSONResponse:
+        _require_admin(request)
+        payload = await asyncio.to_thread(_admin_helper_request, {"action": "protection-status"})
+        return JSONResponse(payload)
+
+    @app.post("/api/v1/admin/protection/policy", include_in_schema=False)
+    async def protection_policy(change: ProtectionPolicyChange, request: Request) -> JSONResponse:
+        context = _require_admin(request)
+        payload = change.model_dump()
+        payload.update({"action": "protection-policy", "actor": context.actor})
+        return JSONResponse(await asyncio.to_thread(_admin_helper_request, payload))
+
+    @app.post("/api/v1/admin/protection/block", include_in_schema=False)
+    async def protection_block(change: ProtectionBlockChange, request: Request) -> JSONResponse:
+        context = _require_admin(request)
+        payload = change.model_dump()
+        payload.update({"action": "protection-block", "actor": context.actor})
+        return JSONResponse(await asyncio.to_thread(_admin_helper_request, payload))
+
+    @app.post("/api/v1/admin/protection/allow", include_in_schema=False)
+    async def protection_allow(change: ProtectionAllowChange, request: Request) -> JSONResponse:
+        context = _require_admin(request)
+        payload = change.model_dump()
+        payload.update({"action": "protection-allow", "actor": context.actor})
+        return JSONResponse(await asyncio.to_thread(_admin_helper_request, payload))
+
+    @app.post("/api/v1/admin/protection/unblock", include_in_schema=False)
+    async def protection_unblock(change: ProtectionIpChange, request: Request) -> JSONResponse:
+        context = _require_admin(request)
+        payload = change.model_dump()
+        payload.update({"action": "protection-unblock", "actor": context.actor})
+        return JSONResponse(await asyncio.to_thread(_admin_helper_request, payload))
+
+    @app.post("/api/v1/admin/protection/exception/remove", include_in_schema=False)
+    async def protection_exception_remove(change: ProtectionIpChange, request: Request) -> JSONResponse:
+        context = _require_admin(request)
+        payload = change.model_dump()
+        payload.update({"action": "protection-exception-remove", "actor": context.actor})
+        return JSONResponse(await asyncio.to_thread(_admin_helper_request, payload))
+
+    @app.api_route("/api/v1/admin/protection/intelligent/config", methods=["GET", "HEAD"], include_in_schema=False)
+    async def intelligent_config(request: Request) -> JSONResponse:
+        _require_admin(request)
+        return JSONResponse(await asyncio.to_thread(_admin_helper_request, {"action": "protection-intelligent-config"}))
+
+    @app.post("/api/v1/admin/protection/intelligent/config", include_in_schema=False)
+    async def intelligent_config_update(change: IntelligentBlockingConfigChange, request: Request) -> JSONResponse:
+        context = _require_admin(request)
+        payload = change.model_dump()
+        payload.update({"action": "protection-intelligent-config-update", "actor": context.actor})
+        return JSONResponse(await asyncio.to_thread(_admin_helper_request, payload))
+
+    @app.get("/api/v1/admin/protection/intelligent/decisions", include_in_schema=False)
+    async def intelligent_decisions(request: Request, limit: int = Query(default=50, ge=1, le=100), before: int | None = Query(default=None, ge=1), mode: str | None = None, actual_action: str | None = None, result: str | None = None) -> JSONResponse:
+        _require_admin(request)
+        filters = {key: value for key, value in {"mode": mode, "actual_action": actual_action, "result": result}.items() if value is not None}
+        payload = {"action": "protection-intelligent-decisions", "limit": limit, "before": before, "filters": filters}
+        return JSONResponse(await asyncio.to_thread(_admin_helper_request, payload))
+
+    @app.get("/api/v1/admin/protection/intelligent/decisions/{decision_id}", include_in_schema=False)
+    async def intelligent_decision_detail(decision_id: str, request: Request) -> JSONResponse:
+        _require_admin(request)
+        if not re.fullmatch(r"[0-9a-f]{32}", decision_id):
+            raise HTTPException(status_code=400, detail="Invalid decision identifier")
+        return JSONResponse(await asyncio.to_thread(_admin_helper_request, {"action": "protection-intelligent-decision-detail", "decision_id": decision_id}))
+
+    @app.get("/api/v1/admin/protection/blocks/{ip}/detail", include_in_schema=False)
+    async def protection_block_detail(ip: str, request: Request) -> JSONResponse:
+        _require_admin(request)
+        if len(ip) > 64:
+            raise HTTPException(status_code=400, detail="Invalid IP address")
+        return JSONResponse(await asyncio.to_thread(_admin_helper_request, {"action": "protection-block-detail", "ip": ip}))
+
+    @app.api_route("/api/v1/admin/config", methods=["GET", "HEAD"], include_in_schema=False)
+    async def admin_config(request: Request) -> JSONResponse:
+        _require_admin(request)
+        payload = await asyncio.to_thread(_admin_helper_request, {"action": "status"})
+        return JSONResponse(payload)
+
+    @app.post("/api/v1/admin/secrets/reveal", include_in_schema=False)
+    async def admin_secret_reveal(change: SecretRevealChange, request: Request) -> JSONResponse:
+        context = _require_admin(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {"action": "secret-reveal", "name": change.name, "actor": context.actor},
+        )
+        return JSONResponse(payload)
+
+    @app.post("/api/v1/admin/notifications/test", include_in_schema=False)
+    async def admin_notification_test(
+        _change: NotificationTestChange,
+        request: Request,
+    ) -> JSONResponse:
+        context = _require_admin(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {"action": "notification-test", "actor": context.actor},
+        )
+        return JSONResponse(payload)
+
+    @app.api_route(
+        "/api/v1/admin/connections/diagnostics",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
+    async def admin_connection_diagnostics(request: Request) -> JSONResponse:
+        _require_admin(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request, {"action": "connection-diagnostics"}
+        )
+        return JSONResponse(payload)
+
+    @app.get("/api/v1/admin/connections/query", include_in_schema=False)
+    async def admin_connection_query(
+        request: Request,
+        remote_ip: str | None = Query(default=None, max_length=64),
+        local_ip: str | None = Query(default=None, max_length=64),
+        flow_id: str | None = Query(default=None, max_length=80),
+        device: str | None = Query(default=None, max_length=240),
+        process: str | None = Query(default=None, max_length=240),
+        systemd_unit: str | None = Query(default=None, max_length=240),
+        container: str | None = Query(default=None, max_length=240),
+        vpn_peer: str | None = Query(default=None, max_length=240),
+        provider: str | None = Query(default=None, max_length=240),
+        service_family: str | None = Query(default=None, max_length=240),
+        interface: str | None = Query(default=None, max_length=64),
+        origin_type: str | None = Query(default=None, pattern="^(local_process|forwarded_client|reverse_proxy_client|container_or_namespace|observed_network_flow|origin_unknown)$"),
+        active_only: bool = Query(default=False),
+        limit: int = Query(default=25, ge=1, le=50),
+        cursor: str | None = Query(default=None, max_length=1024),
+    ) -> JSONResponse:
+        _require_admin(request)
+        filters = {
+            key: value
+            for key, value in {
+                "remote_ip": remote_ip, "local_ip": local_ip, "flow_id": flow_id,
+                "device": device, "process": process, "systemd_unit": systemd_unit,
+                "container": container, "vpn_peer": vpn_peer, "provider": provider,
+                "service_family": service_family, "interface": interface, "origin_type": origin_type,
+            }.items()
+            if value
+        }
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {
+                "action": "connection-query",
+                "filters": filters,
+                "active_only": active_only,
+                "limit": limit,
+                "cursor": cursor or "",
+            },
+        )
+        return JSONResponse(payload)
+
+    @app.post("/api/v1/admin/connections/device-alias", include_in_schema=False)
+    async def admin_device_alias(change: DeviceAliasChange, request: Request) -> JSONResponse:
+        context = _require_admin(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {"action": "device-alias-set", "address": change.address, "canonical_name": change.canonical_name, "actor": context.actor},
+        )
+        return JSONResponse(payload)
+
+    @app.post("/api/v1/admin/connections/device-alias/remove", include_in_schema=False)
+    async def admin_device_alias_remove(change: DeviceAliasRemoveChange, request: Request) -> JSONResponse:
+        context = _require_admin(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {"action": "device-alias-remove", "address": change.address, "actor": context.actor},
+        )
+        return JSONResponse(payload)
+
+    @app.api_route(
+        "/api/v1/admin/reputation",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
+    async def admin_reputation(request: Request) -> JSONResponse:
+        _require_admin(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {"action": "reputation-status"},
+        )
+        return JSONResponse(payload)
+
+    @app.api_route(
+        "/api/v1/admin/reputation/diagnostics",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
+    async def admin_reputation_diagnostics(request: Request) -> JSONResponse:
+        _require_admin(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {"action": "reputation-diagnostics"},
+        )
+        return JSONResponse(payload)
+
+    @app.get("/api/v1/admin/reputation/activity", include_in_schema=False)
+    async def admin_reputation_activity(
+        request: Request,
+        after_id: int = Query(default=0, ge=0),
+        limit: int = Query(default=50, ge=1, le=50),
+        direction: list[str] | None = Query(default=None),
+        address_family: list[str] | None = Query(default=None),
+        observation_source: list[str] | None = Query(default=None),
+        service: list[str] | None = Query(default=None),
+        provider: list[str] | None = Query(default=None),
+        verdict: list[str] | None = Query(default=None),
+        provider_state: list[str] | None = Query(default=None),
+        enforcement_eligible: list[str] | None = Query(default=None),
+    ) -> JSONResponse:
+        _require_admin(request)
+        filters = {
+            key: value
+            for key, value in {
+                "direction": direction,
+                "address_family": address_family,
+                "observation_source": observation_source,
+                "service": service,
+                "provider": provider,
+                "verdict": verdict,
+                "provider_state": provider_state,
+                "enforcement_eligible": enforcement_eligible,
+            }.items()
+            if value
+        }
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {
+                "action": "reputation-activity",
+                "after_id": after_id,
+                "limit": limit,
+                "filters": filters,
+            },
+        )
+        return JSONResponse(payload)
+
+    @app.get("/api/v1/admin/reputation/ip/{ip}/detail", include_in_schema=False)
+    async def admin_reputation_ip_detail(ip: str, request: Request) -> JSONResponse:
+        _require_admin(request)
+        if len(ip) > 64:
+            raise HTTPException(status_code=400, detail="Invalid IP address")
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {"action": "reputation-ip-detail", "ip": ip},
+        )
+        return JSONResponse(payload)
+
+    @app.get("/api/v1/admin/reputation/ip/{ip}/timeline", include_in_schema=False)
+    async def admin_reputation_ip_timeline(
+        ip: str,
+        request: Request,
+        limit: int = Query(default=100, ge=1, le=250),
+    ) -> JSONResponse:
+        _require_admin(request)
+        if len(ip) > 64:
+            raise HTTPException(status_code=400, detail="Invalid IP address")
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {"action": "reputation-ip-timeline", "ip": ip, "limit": limit},
+        )
+        return JSONResponse(payload)
+
+    @app.get("/api/v1/admin/reputation/provider-health", include_in_schema=False)
+    async def admin_reputation_provider_health(request: Request) -> JSONResponse:
+        _require_admin(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {"action": "reputation-provider-health"},
+        )
+        return JSONResponse(payload)
+
+    @app.get("/api/v1/admin/reputation/filters", include_in_schema=False)
+    async def admin_reputation_filters(request: Request) -> JSONResponse:
+        _require_admin(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {"action": "reputation-filter-values"},
+        )
+        return JSONResponse(payload)
+
+    @app.post("/api/v1/admin/reputation/query", include_in_schema=False)
+    async def admin_reputation_query(
+        change: ReputationQueryChange,
+        request: Request,
+    ) -> JSONResponse:
+        context = _require_admin(request)
+        payload = change.model_dump()
+        payload.update({"action": "reputation-query", "actor": context.actor})
+        return JSONResponse(await asyncio.to_thread(_admin_helper_request, payload))
+
+    @app.post("/api/v1/admin/config/validate", include_in_schema=False)
+    async def admin_config_validate(change: AdminConfigChange, request: Request) -> JSONResponse:
+        _require_admin(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {
+                "action": "validate",
+                "site_toml": change.site_toml,
+                "secret_updates": change.secret_updates,
+                "clear_secrets": change.clear_secrets,
+                "landing_page": change.landing_page.model_dump() if change.landing_page else None,
+            },
+        )
+        return JSONResponse(payload)
+
+    @app.post("/api/v1/admin/config/apply", include_in_schema=False)
+    async def admin_config_apply(change: AdminConfigChange, request: Request) -> JSONResponse:
+        context = _require_admin(request)
+        payload = await asyncio.to_thread(
+            _admin_helper_request,
+            {
+                "action": "apply",
+                "site_toml": change.site_toml,
+                "secret_updates": change.secret_updates,
+                "clear_secrets": change.clear_secrets,
+                "landing_page": change.landing_page.model_dump() if change.landing_page else None,
+                "origin_host": request.url.hostname or "",
+                "actor": context.actor,
+            },
+        )
+        return JSONResponse(payload)
+
+    @app.api_route("/api/v1/admin/transactions/{transaction_id}", methods=["GET", "HEAD"], include_in_schema=False)
+    async def admin_transaction(transaction_id: str, request: Request) -> JSONResponse:
+        _require_admin(request)
+        return JSONResponse(_transaction_payload(config, transaction_id))
 
     @app.api_route("/api/v1/snapshot", methods=["GET", "HEAD"], include_in_schema=False)
     async def snapshot() -> JSONResponse:

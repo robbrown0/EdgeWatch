@@ -1,0 +1,31 @@
+#arrifyPlayback {
+  padding-block-start: 24px;
+}
+#arrifyPlayback > h2 {
+  margin-block: 0;
+}
+#arrifyPlayback > .panel-subtitle {
+  margin-block: 6px 14px;
+}
+
+#arrifyPlayback .plex-art-poster-wrap { height: auto; aspect-ratio: 1; align-self: start; }
+
+.plex-art-card {
+  min-height: 0;
+  align-self: start;
+}
+.plex-art-card .plex-art-content {
+  height: auto;
+  grid-template-rows: none;
+}
+.plex-art-card .plex-art-tech {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  column-gap: 1rem;
+}
+
+#arrifyPlayback .plex-art-user-copy small { overflow-wrap: anywhere; }
+
+#arrifyPlayback .plex-art-tech-row {
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  align-items: baseline;
+}

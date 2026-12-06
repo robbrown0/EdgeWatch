@@ -8,6 +8,7 @@ import platform
 import re
 import shutil
 import socket
+import sqlite3
 import ssl
 
 # Collector intentionally runs fixed local diagnostic commands.
@@ -24,10 +25,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from . import __version__
+from .admin_client import AdminHelperError, request_admin_helper
 from .config import AppConfig, Secrets, URLCheck
 from .correlation import annotate_connection_profiles
 from .geoip import GeoIPResolver
 from .linode import fetch_linode_firewall, fetch_linode_transfer
+from .operations import build_operations
 from .parsers import (
     NetworkCounters,
     cpu_percent,
@@ -46,6 +50,14 @@ from .plex import (
     cache_plex_artwork,
     fetch_plex_sessions,
     summarize_plex,
+)
+from .protection import ProtectionStorage
+from .racknerd import CREDENTIAL_PATH, fetch_racknerd_transfer
+from .scan_patterns import NAMES, correlated, protected
+from .threats import (
+    assess_http_activity,
+    merge_threat_assessments,
+    threat_findings,
 )
 
 CommandRunner = Callable[[list[str], float], tuple[int, str, str]]
@@ -247,7 +259,7 @@ def _safe_url_check(check: URLCheck) -> dict[str, object]:
     request = urllib.request.Request(
         check.url,
         headers={
-            "User-Agent": "EdgeWatch/0.5.5",
+            "User-Agent": f"EdgeWatch/{__version__}",
             "Accept": "*/*",
             "Connection": "close",
         },
@@ -319,6 +331,8 @@ class Collector:
         secrets: Secrets | None = None,
         command_runner: CommandRunner = run_command,
         geoip_resolver: GeoIPResolver | None = None,
+        protection_storage: ProtectionStorage | None = None,
+        protection_blocker=None,
     ):
         self.config = config
         self.secrets = secrets or Secrets()
@@ -331,6 +345,7 @@ class Collector:
         self.previous_sample_monotonic: float | None = None
         self.connection_first_seen: dict[str, int] = {}
         self.connection_last_seen: dict[str, int] = {}
+        self.listener_scan_available = True
         self.recent_public_peers: dict[str, dict[str, object]] = {}
         self.last_security: dict[str, object] = {}
         self.last_security_at = 0.0
@@ -350,8 +365,62 @@ class Collector:
             str,
             dict[str, object],
         ] = {}
+        self.enforcement_events = []
+        self.scan_findings = []
         self.last_caddy_activity_at = 0.0
+        self.protection = protection_storage or ProtectionStorage(
+            config.data_dir / "control" / "protection.db", runner=self.command_runner
+        )
+        self.protection_blocker = protection_blocker or self._request_policy_block
+        self.protection_available = True
+        self.protection_error = ""
+        try:
+            self.protection.initialize()
+        except (OSError, sqlite3.Error) as exc:
+            self.protection_available = False
+            self.protection_error = str(exc)
         self.boot_id = self._boot_id()
+
+
+    def _request_policy_block(self, request: dict[str, object]) -> dict[str, object]:
+        payload = {"action": "protection-policy-block", "actor": "EdgeWatch policy engine", **request}
+        try:
+            response = request_admin_helper(payload)
+        except AdminHelperError as exc:
+            raise RuntimeError(str(exc)) from exc
+        block = response.get("block")
+        if not isinstance(block, dict):
+            raise RuntimeError("Administrative helper returned no block record")
+        return block
+
+    def _protection_state(
+        self, activities: object, now_epoch: int
+    ) -> tuple[list[dict[str, object]], dict[str, object]]:
+        unavailable = {
+            "policies": [],
+            "blocks": [],
+            "exceptions": [],
+            "audit": [],
+            "active_blocks": 0,
+            "now": now_epoch,
+            "available": False,
+            "error": self.protection_error or "Protection storage is unavailable",
+        }
+        if not self.protection_available:
+            return [], unavailable
+        try:
+            actions = self.protection.process_activities(
+                activities, now_epoch, block_callback=self.protection_blocker
+            )
+            status = self.protection.status(now_epoch)
+            status["available"] = True
+            status["error"] = ""
+            self.protection_error = ""
+            return actions, status
+        except (OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
+            self.protection_error = str(exc)
+            unavailable["error"] = self.protection_error
+            return [], unavailable
 
     def _boot_id(self) -> str:
         try:
@@ -444,7 +513,7 @@ class Collector:
 
                 match = re.match(
                     r"^\[\s*(\d+)\]\s+"
-                    r"(.*?)\s{2,}"
+                    r"(.*?)\s+"
                     r"([A-Z]+(?:\s+(?:IN|OUT))?)"
                     r"\s{2,}(.*)$",
                     stripped,
@@ -466,7 +535,7 @@ class Collector:
                 number = int(match.group(1))
                 destination = match.group(2).strip()
                 action = match.group(3).strip()
-                source = match.group(4).strip()
+                source = match.group(4).partition("#")[0].strip()
 
                 ipv6 = (
                     "(v6)" in destination.lower()
@@ -516,7 +585,8 @@ class Collector:
             ),
         }
     def _listeners(self) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-        _code, stdout, _stderr = self.command_runner(["ss", "-H", "-lntup"], 5.0)
+        code, stdout, _stderr = self.command_runner(["ss", "-H", "-lntup"], 5.0)
+        self.listener_scan_available = code == 0
         listeners = parse_ss_listeners(stdout)
         rows: list[dict[str, object]] = []
         unexpected: list[dict[str, object]] = []
@@ -576,6 +646,9 @@ class Collector:
 
         discovered: dict[str, dict[str, object]] = {}
 
+        samples = []
+        self.enforcement_events = []
+        self.arrify_activity = {}
         for source in self.config.caddy_activity_sources:
             log_path = source.log_path
             site_name = source.name
@@ -599,6 +672,11 @@ class Collector:
             except OSError:
                 continue
 
+            arrify = site_name in {"arrify", "arrify-demo"}
+            if arrify:
+                totals = {"requests": 0, "server_errors": 0, "last_request": None, "response_bytes_60s": 0}
+                self.arrify_activity[site_name] = totals
+
             for raw_line in payload.splitlines():
                 try:
                     event = json.loads(
@@ -620,6 +698,19 @@ class Collector:
 
                 if not isinstance(request, dict):
                     continue
+
+                if arrify and request.get("host") in source.hosts:
+                    try:
+                        stamp = int(float(event.get("ts") or 0))
+                        code = int(event.get("status") or 0)
+                    except (TypeError, ValueError):
+                        continue
+                    if now_epoch - 60 < stamp <= now_epoch and isinstance(event.get("size"), int):
+                        totals["response_bytes_60s"] += max(0, event["size"])
+                    if now_epoch - 300 <= stamp <= now_epoch:
+                        totals["requests"] += 1
+                        totals["server_errors"] += int(500 <= code < 600)
+                        totals["last_request"] = max(totals["last_request"] or 0, stamp)
 
                 remote_ip = (
                     request.get("client_ip")
@@ -688,10 +779,10 @@ class Collector:
 
                 # Store the path only. Query strings may contain
                 # credentials or Plex tokens.
-                request_path = (
-                    urllib.parse.urlsplit(raw_uri).path
-                    or "/"
-                )
+                try:
+                    request_path = urllib.parse.urlsplit(raw_uri).path or "/"
+                except ValueError:
+                    continue
 
                 path_lower = request_path.lower()
 
@@ -719,11 +810,27 @@ class Collector:
                             "Plex media request"
                         )
 
+                request_tls = request.get("tls")
+                request_scheme = (
+                    "https"
+                    if isinstance(request_tls, dict) or bool(request_tls)
+                    else source.scheme
+                )
+                listener_port = source.listener_port
+                if request_scheme == "https" and listener_port == 80:
+                    listener_port = 443
+                elif request_scheme == "http" and listener_port == 443:
+                    listener_port = 80
+
                 activity: dict[str, object] = {
                     "ip": ip,
                     "ts": event_ts,
                     "site": site_name,
                     "host": host,
+                    "scheme": request_scheme,
+                    "listener_port": listener_port,
+                    "service_id": source.service_id,
+                    "tls": request_scheme == "https",
                     "method": str(
                         request.get("method") or ""
                     ),
@@ -734,7 +841,7 @@ class Collector:
                     ),
                     "kind": activity_kind,
                     "label": activity_label,
-                    "user_agent": header("User-Agent"),
+                    "user_agent": header("User-Agent") or str(event.get("scanner_family") or "")[:64],
                     "client_identifier": header(
                         "X-Plex-Client-Identifier"
                     ),
@@ -759,6 +866,25 @@ class Collector:
                     "version": header("X-Plex-Version"),
                 }
 
+                peer = _normalize_ip(str(request.get("remote_ip") or ""))
+                activity["direct_peer"] = peer == ip and not protected(ip)
+                # Keep only a digest of a foreign authority. Never retain userinfo.
+                try:
+                    method = activity["method"].upper()
+                    target = urllib.parse.urlsplit("//" + raw_uri if method == "CONNECT" else raw_uri)
+                    foreign = target.hostname if method == "CONNECT" or target.scheme in {"http", "https"} else None
+                except ValueError:
+                    foreign = None
+                activity["foreign_proxy_target"] = bool(foreign and foreign.lower() != host)
+                activity["proxy_target_id"] = hashlib.sha256(foreign.encode()).hexdigest() if foreign else ""
+                if method == "CONNECT":
+                    activity["path"] = "/"
+                activity["threat"] = assess_http_activity(activity)
+                if 0 <= now_epoch - event_ts <= 120:
+                    samples.append(activity)
+                    if activity["direct_peer"] and activity["threat"]["rule_ids"]:
+                        self.enforcement_events.append(activity)
+
                 previous = discovered.get(ip)
 
                 if previous is None:
@@ -777,6 +903,15 @@ class Collector:
                 for key, value in activity.items():
                     if value not in ("", None, []):
                         merged[key] = value
+                merged["threat"] = merge_threat_assessments(
+                    (
+                        previous.get("threat")
+                        if isinstance(previous, dict)
+                        and previous.get("host") == host
+                        else None
+                    ),
+                    activity.get("threat"),
+                )
 
                 existing = discovered.get(ip)
 
@@ -811,6 +946,10 @@ class Collector:
             ):
                 combined.pop(ip, None)
 
+        self.scan_findings = list(correlated(samples, now_epoch))
+        for row in self.scan_findings:
+            if row["direct_peer"] and row["threat"]["risk_points"] >= 8:
+                self.enforcement_events.append(row)
         self.last_caddy_activity = combined
         self.last_caddy_activity_at = now_monotonic
 
@@ -879,19 +1018,41 @@ class Collector:
                     "connections": 0,
                     "inbound": 0,
                     "outbound": 0,
+                    "unknown": 0,
                     "processes": Counter(),
                     "services": Counter(),
                     "local_ports": Counter(),
                     "remote_ports": Counter(),
+                    "connection_samples": [],
                 },
             )
             entry["connections"] = int(entry["connections"]) + 1
             entry[direction] = int(entry[direction]) + 1
             entry["processes"][flow.process or "kernel/unknown"] += 1
-            service_port = flow.local_port if direction == "inbound" else flow.remote_port
+            if direction == "inbound":
+                service_port = flow.local_port
+            elif direction == "outbound":
+                service_port = flow.remote_port
+            elif flow.local_port in self.service_port_names:
+                service_port = flow.local_port
+            elif flow.remote_port in self.service_port_names:
+                service_port = flow.remote_port
+            else:
+                service_port = 0
             entry["services"][_service_name_for_port(service_port, self.service_port_names)] += 1
             entry["local_ports"][flow.local_port] += 1
             entry["remote_ports"][flow.remote_port] += 1
+            samples = entry["connection_samples"]
+            if len(samples) < 12:
+                samples.append({
+                    "direction": direction,
+                    "local_address": flow.local_host,
+                    "local_port": flow.local_port,
+                    "remote_port": flow.remote_port,
+                    "protocol": getattr(flow, "protocol", "tcp"),
+                    "process_name": flow.process or "kernel/unknown",
+                    "service_name": _service_name_for_port(service_port, self.service_port_names),
+                })
 
         for flow in flows:
             if flow.local_port in self.service_port_names:
@@ -899,7 +1060,12 @@ class Collector:
             if flow.remote_port in self.service_port_names:
                 service_counts[_service_name_for_port(flow.remote_port, self.service_port_names)] += 1
 
-            direction = "inbound" if flow.local_port in listener_ports else "outbound"
+            if flow.local_port in listener_ports:
+                direction = "inbound"
+            elif self.listener_scan_available:
+                direction = "outbound"
+            else:
+                direction = "unknown"
             remote = _normalize_ip(flow.remote_host)
             if _is_public_ip(remote):
                 public_connection_count += 1
@@ -930,7 +1096,17 @@ class Collector:
                 "connections": entry["connections"],
                 "inbound": entry["inbound"],
                 "outbound": entry["outbound"],
-                "direction": "mixed" if entry["inbound"] and entry["outbound"] else ("inbound" if entry["inbound"] else "outbound"),
+                "unknown": entry["unknown"],
+                "direction": (
+                    "mixed"
+                    if (entry["inbound"] and entry["outbound"])
+                    or (entry["unknown"] and (entry["inbound"] or entry["outbound"]))
+                    else "inbound"
+                    if entry["inbound"]
+                    else "outbound"
+                    if entry["outbound"]
+                    else "unknown"
+                ),
                 "processes": [
                     {"name": name, "connections": count}
                     for name, count in entry["processes"].most_common(4)
@@ -941,6 +1117,7 @@ class Collector:
                 ],
                 "local_ports": [port for port, _count in entry["local_ports"].most_common(6)],
                 "remote_ports": [port for port, _count in entry["remote_ports"].most_common(6)],
+                "connection_samples": list(entry["connection_samples"]),
                 "first_seen_ts": self.connection_first_seen[ip],
                 "last_seen_ts": now_epoch,
                 "active": True,
@@ -988,7 +1165,17 @@ class Collector:
                 "connections": entry["connections"],
                 "inbound": entry["inbound"],
                 "outbound": entry["outbound"],
-                "direction": "mixed" if entry["inbound"] and entry["outbound"] else ("inbound" if entry["inbound"] else "outbound"),
+                "unknown": entry["unknown"],
+                "direction": (
+                    "mixed"
+                    if (entry["inbound"] and entry["outbound"])
+                    or (entry["unknown"] and (entry["inbound"] or entry["outbound"]))
+                    else "inbound"
+                    if entry["inbound"]
+                    else "outbound"
+                    if entry["outbound"]
+                    else "unknown"
+                ),
                 "processes": [
                     {"name": name, "connections": count}
                     for name, count in entry["processes"].most_common(4)
@@ -999,6 +1186,7 @@ class Collector:
                 ],
                 "local_ports": [port for port, _count in entry["local_ports"].most_common(6)],
                 "remote_ports": [port for port, _count in entry["remote_ports"].most_common(6)],
+                "connection_samples": list(entry["connection_samples"]),
             }
 
         peers.sort(key=lambda item: (-int(item["connections"]), str(item["ip"])))
@@ -1026,6 +1214,38 @@ class Collector:
                     **geo,
                 }
                 break
+        protection_actions, protection_status = self._protection_state(
+            self.enforcement_events, now_epoch
+        )
+
+        # Only successful enforcement receipts can take a contained probe out of the queue.
+        scan_rules = {"http-secret-discovery", "http-exploit-probe", *NAMES}
+        active = {row["ip"]: row for row in protection_status["blocks"]
+                  if row["active"] and row["nft_applied"]}
+        pending = []
+        for activity in [*caddy_activity.values(), *self.scan_findings]:
+            threat = activity.get("threat") or {}
+            observed = threat.get("observed") or {}
+            rule_ids = set(threat.get("rule_ids") or [])
+            block = active.get(observed.get("ip"))
+            contained = (block and rule_ids.intersection(scan_rules)
+                         and activity.get("direct_peer") and threat.get("category") in {"Secret discovery", "Exploit reconnaissance", *NAMES.values()}
+                         and observed.get("status") in {301, 302, 303, 307, 308, 401, 403, 404, 410, 429}
+                         and int(block["last_seen_at"] or block["created_at"]) >= int(observed.get("observed_ts") or 0))
+            if not contained:
+                pending.append(activity)
+        recent_threat_findings = threat_findings(pending, now_epoch)
+        scan_blocks = []
+        for row in protection_status["audit"]:
+            if row["rule_id"] not in scan_rules or row["event_type"] not in {"blocked", "block_extended"}:
+                continue
+            block = active.get(row["ip"])
+            scan_blocks.append({"ip": row["ip"], "rule": row["rule_id"], "time": row["ts"],
+                                "extended": row["event_type"] == "block_extended",
+                                "active": bool(block), "expires": block["expires_at"] if block else None})
+            if len(scan_blocks) >= 30:
+                break
+
         return {
             "established": len(flows),
             "public_connection_count": public_connection_count,
@@ -1048,6 +1268,9 @@ class Collector:
                 {"name": name, "connections": count}
                 for name, count in service_counts.most_common()
             ],
+            "threat_findings": recent_threat_findings,
+            "arrify_activity": self.arrify_activity,
+            "protection": {"active_blocks": protection_status["active_blocks"], "recent_actions": protection_actions[:10], "scan_blocks": scan_blocks, "available": protection_status["available"]},
             "origin": origin,
             "public_interface_ips": public_ips,
         }
@@ -1233,7 +1456,7 @@ class Collector:
                 "ok": True,
             }
 
-        args = ["journalctl"]
+        args = ["journalctl", "--boot=0"]
 
         for unit in units:
             args.extend(["-u", unit])
@@ -1338,7 +1561,6 @@ class Collector:
             automatic_future = executor.submit(self._automatic_updates)
             apparmor_future = executor.submit(self._apparmor)
             fail2ban_future = executor.submit(self._fail2ban)
-            time_sync_future = executor.submit(self._time_sync)
             kernel_future = executor.submit(self._kernel_hardening)
             return {
                 "pending_updates": pending_future.result(),
@@ -1346,7 +1568,6 @@ class Collector:
                 "automatic_updates": automatic_future.result(),
                 "apparmor": apparmor_future.result(),
                 "fail2ban": fail2ban_future.result(),
-                "time_sync": time_sync_future.result(),
                 "kernel": kernel_future.result(),
             }
 
@@ -1363,6 +1584,7 @@ class Collector:
             sshd_future = executor.submit(self._sshd_hardening)
             failed_future = executor.submit(self._failed_units)
             journal_future = executor.submit(self._service_journal_health)
+            time_sync_future = executor.submit(self._time_sync)
             dynamic = {
                 "services": service_future.result(),
                 "firewall": firewall_future.result(),
@@ -1370,6 +1592,7 @@ class Collector:
                 "sshd": sshd_future.result(),
                 "failed_units": failed_future.result(),
                 "service_journal": journal_future.result(),
+                "time_sync": time_sync_future.result(),
             }
         return {
             "listeners": listeners,
@@ -1479,7 +1702,11 @@ class Collector:
         return self.last_linode
 
     def _linode_transfer(self) -> dict[str, object]:
-        if not self.config.linode.enabled:
+        try:
+            use_racknerd = CREDENTIAL_PATH.is_file()
+        except OSError:
+            use_racknerd = False
+        if not use_racknerd and not self.config.linode.enabled:
             return {
                 "ok": False,
                 "configured": False,
@@ -1493,12 +1720,70 @@ class Collector:
             >= self.config.linode.check_interval_seconds
             or not self.last_linode_transfer_at
         ):
-            self.last_linode_transfer = fetch_linode_transfer(
-                self.secrets.linode_api_token
+            self.last_linode_transfer = (
+                fetch_racknerd_transfer() if use_racknerd
+                else fetch_linode_transfer(self.secrets.linode_api_token)
             )
             self.last_linode_transfer_at = now
 
         return self.last_linode_transfer
+
+    def _tcp_proxy_paths(self):
+        """Read simple HAProxy TCP frontends and their default backend endpoints."""
+        listeners, targets = {}, {}
+        section = name = ""
+        for line in _read_text(Path("/etc/haproxy/haproxy.cfg")).splitlines():
+            words = line.partition("#")[0].split()
+            if not words:
+                continue
+            if not line[0].isspace():
+                section, name = words[0], words[1] if len(words) > 1 else ""
+            elif section == "frontend" and words[0] in {"bind", "default_backend", "mode"} and len(words) > 1:
+                listeners.setdefault(name, {})[words[0]] = words[1]
+            elif section == "backend" and words[0] == "server" and len(words) > 2:
+                host, _, port = words[2].rpartition(":")
+                if port.isdigit() and host:
+                    targets.setdefault(name, []).append((host, port))
+        return [[name, opts["bind"], host, port] for name, opts in listeners.items()
+                if opts.get("mode") == "tcp" and "bind" in opts
+                for host, port in targets.get(opts.get("default_backend"), [])]
+
+    def _configured_proxy_routes(self):
+        """Expose only frontend names and upstream socket addresses."""
+        import ipaddress
+        import urllib.request
+
+        now = time.monotonic()
+        if now < getattr(self, "_proxy_refresh_at", 0):
+            return self._proxy_inventory
+        self._proxy_refresh_at = now + 60
+        routes = set()
+
+        def visit(items, inherited=()):
+            for route in items:
+                hosts = tuple(host for match in route.get("match", [])
+                              for host in match.get("host", [])) or inherited
+                for handler in route.get("handle", []):
+                    for upstream in handler.get("upstreams", []):
+                        address, _, port = upstream.get("dial", "").rpartition(":")
+                        try:
+                            address = str(ipaddress.ip_address(address.strip("[]")))
+                        except ValueError:
+                            continue
+                        if port.isdecimal():
+                            routes.update((host, address, port) for host in hosts)
+                    visit(handler.get("routes", []), hosts)
+
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:2019/config/apps/http/servers/", timeout=2) as response:  # nosec B310: fixed loopback Caddy admin URL
+                import json
+                servers = json.load(response)
+            for server in servers.values():
+                visit(server.get("routes", []))
+            self._proxy_inventory = sorted(routes)
+        except (OSError, ValueError):
+            self._proxy_inventory = getattr(self, "_proxy_inventory", [])
+        return self._proxy_inventory
 
     def _dns_alignment(self, public_ips: list[str]) -> list[dict[str, object]]:
         rows: list[dict[str, object]] = []
@@ -1875,6 +2160,40 @@ class Collector:
                 "geoip-stale", 1,
             )
 
+        threat_rows = network.get("connections", {}).get(
+            "threat_findings", []
+        )
+        for threat in threat_rows:
+            if not isinstance(threat, dict):
+                continue
+            add(
+                str(threat.get("severity") or "low"),
+                "Threat activity",
+                str(
+                    threat.get("title")
+                    or "Suspicious HTTP request pattern observed"
+                ),
+                str(
+                    threat.get("detail")
+                    or "A recent public request matched a conservative threat pattern."
+                ),
+                str(
+                    threat.get("remediation")
+                    or "Review the related connection evidence."
+                ),
+                str(threat.get("fingerprint") or "http-threat-activity"),
+                int(threat.get("score") or 0),
+            )
+            insights[-1].update(
+                {
+                    "intent": threat.get("intent"),
+                    "confidence": threat.get("confidence"),
+                    "evidence": threat.get("evidence", []),
+                    "source_count": threat.get("source_count", 0),
+                    "observed": threat.get("observed", {}),
+                }
+            )
+
         score = min(100, sum(int(item["score"]) for item in insights))
         if score >= 70:
             level, headline = "critical", "Immediate review required"
@@ -1889,7 +2208,7 @@ class Collector:
 
         categories = [
             {"name": name, "score": min(100, category_score.get(name, 0))}
-            for name in ("Exposure", "Identity", "Host", "Edge services", "Tunnel", "Plex", "Network", "Capacity", "Visibility")
+            for name in ("Exposure", "Identity", "Host", "Edge services", "Tunnel", "Plex", "Network", "Capacity", "Threat activity", "Visibility")
         ]
         active_count = sum(1 for item in insights if item.get("score", 0) > 0)
         return {
@@ -1915,7 +2234,10 @@ class Collector:
                 "connection_geolocation": bool(geoip_status.get("city_available")),
                 "push_notifications": self.config.notifications.enabled,
                 "limitations": [
-                    "No packet payload inspection or application-layer intrusion detection",
+                    "HTTP threat context uses sanitized path, method, status, "
+                    "and User-Agent patterns only",
+                    "No packet payload, request body, query string, malware, "
+                    "or exploit verification",
                     "No filesystem integrity monitoring or malware scanner",
                     "No external port scan unless a separate remote probe is added",
                     "GeoIP indicates an approximate network location, never a physical address",
@@ -2024,14 +2346,15 @@ class Collector:
                     "monthly_transfer_used_gb": used_gb,
                     "monthly_transfer_quota_gb": quota_gb,
                     "monthly_transfer_billable_gb": billable_gb,
-                    "monthly_transfer_used_bytes": int(
-                        used_gb * 1_000_000_000
+                    "monthly_transfer_used_bytes": linode_transfer.get(
+                        "used_bytes", int(used_gb * 1_000_000_000)
                     ),
-                    "monthly_transfer_limit_bytes": int(
-                        quota_gb * 1_000_000_000
+                    "monthly_transfer_limit_bytes": linode_transfer.get(
+                        "quota_bytes", int(quota_gb * 1_000_000_000)
                     ),
-                    "monthly_transfer_source": "linode_account_api",
+                    "monthly_transfer_source": linode_transfer.get("source", "linode_account_api"),
                     "monthly_transfer_api_status": "available",
+                    "transfer_provider_vm_state": linode_transfer.get("vm_state"),
                 }
             )
         else:
@@ -2046,7 +2369,20 @@ class Collector:
             )
 
         geoip_status = self.geoip.status()
-        dns_alignment = self._dns_alignment(connections.get("public_interface_ips", []))
+        public_interface_ips = connections.get("public_interface_ips", [])
+        dns_alignment = self._dns_alignment(public_interface_ips)
+        assigned_ips = linode_transfer.get("assigned_ips")
+        if assigned_ips:
+            assigned = set(assigned_ips)
+            network["racknerd_ip_alignment"] = {
+                "assigned_ips": assigned_ips,
+                "interface_matches": assigned == set(public_interface_ips),
+                "dns_mismatches": [
+                    row["hostname"] for row in dns_alignment
+                    if not row["addresses"] or not set(row["addresses"]).issubset(assigned)
+                ],
+                "dns_checked": len(dns_alignment),
+            }
 
         system = {
             "hostname": platform.node(),
@@ -2071,7 +2407,7 @@ class Collector:
             system, security, network, wireguard, url_checks, plex, linode, geoip_status, dns_alignment
         )
         snapshot: dict[str, object] = {
-            "version": "0.5.5",
+            "version": __version__,
             "generated_at": now.isoformat(),
             "generated_epoch": now_epoch,
             "display_timezone": self.config.timezone,
@@ -2093,6 +2429,8 @@ class Collector:
                 "minimum_severity": self.config.notifications.minimum_severity,
             },
             "topology": {
+                "proxy_routes": self._configured_proxy_routes(),
+                "tcp_proxy_paths": self._tcp_proxy_paths(),
                 "wireguard_interface": (
                     self.config.wireguard_interfaces[0]
                     if self.config.wireguard_interfaces
@@ -2111,6 +2449,11 @@ class Collector:
                 ],
             },
         }
+        snapshot["operations"] = build_operations(
+            snapshot,
+            self.config,
+            Path(__file__).resolve().parent / "static",
+        )
 
         local_day = now.astimezone(ZoneInfo(self.config.timezone)).date().isoformat()
         sample: dict[str, int | float | str] = {

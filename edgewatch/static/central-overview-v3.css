@@ -1,0 +1,84 @@
+
+/* Overview hierarchy: service posture, traffic trend, operational counts. */
+html,body {background:#111820}
+.shell {max-width:1640px}
+.shell .topbar {margin-bottom:0;border-color:#354251}
+.overview-title {font-size:clamp(1.65rem,3vw,2.65rem);font-weight:600;letter-spacing:-.05em;margin:1.1em 0 .55em;color:#f2f5fa}
+#overview .hero-grid {display:grid;grid-template-columns:minmax(245px,.84fr) minmax(0,1.8fr);grid-template-areas:"posture traffic" "activity traffic";align-items:stretch;gap:12px}
+#overview .hero-card {min-width:0;border-radius:10px;box-shadow:none;margin:0}
+#overview .posture-card,#overview .activity-card {background:#eaf0f4;color:#152732;border:0;padding:18px 22px}
+#overview .posture-card {grid-area:posture}
+#overview .activity-card {grid-area:activity;background:#d5e2e9}
+#overview .traffic-card {grid-area:traffic;background:#141f30;border:1px solid #35475d;padding:clamp(16px,2vw,30px);display:flex;flex-direction:column}
+#overview :is(.posture-card,.activity-card) .card-label {color:#243e4b;font-size:15px}
+#overview .risk-wrap {margin-top:12px;gap:15px}
+#overview .risk-ring {width:68px}
+#overview .risk-ring::before {background:#233444}
+#overview .risk-ring-inner {color:white}
+#overview .risk-ring strong {font-size:25px}
+#overview .risk-copy h2 {color:#162c39;font-size:18px;margin:5px 0}
+#overview .risk-copy p,.activity-card .activity-footer {color:#3c5060}
+#overview .risk-copy .status-chip {background:#243444;color:white}
+.review-findings {display:inline-block;color:#154a66;font-size:13px;font-weight:650;margin-top:12px}
+#overview .activity-grid {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-top:12px}
+#overview .activity-grid > * {border:0;border-left:1px solid #b1c3cf;padding:3px 7px;background:none;border-radius:0;color:#162f40;min-width:0}
+#overview .activity-grid a {text-decoration:underline;text-decoration-color:#7899aa;text-underline-offset:4px}
+#overview .activity-grid span {color:#3c5360;font-size:11px;letter-spacing:0;text-transform:none}
+#overview .activity-grid strong {font-size:22px}
+#overview .activity-footer {font-size:12px;color:#334d5b;margin-top:9px}
+#overview .traffic-card .chart-wrap {height:clamp(145px,17vw,250px);margin-top:auto;flex:none}
+#overview .traffic-card .card-label {font-size:22px;color:#f0f6ff}
+#overview .traffic-rate-row {margin:16px 0 8px}
+#overview .traffic-rate-row strong {font-size:clamp(19px,2.1vw,32px)}
+.traffic-breakdown {margin-top:12px;border-top:1px solid #35475d;padding-top:10px}
+.traffic-breakdown summary {cursor:pointer;color:#c1d6ed;font-size:13px}
+.shell .dashboard-grid .panel {background:#17212c;border-color:#344251}
+.shell .metric-strip article {background:#1e2936}
+.section-nav a {font-weight:550}
+@media(max-width:760px){#overview .hero-grid{grid-template-columns:1fr;grid-template-areas:"posture" "traffic" "activity"}#overview .traffic-card .chart-wrap{height:165px}}
+@media(min-width:761px) and (max-width:1150px){#overview .hero-grid{grid-template-columns:minmax(245px,.85fr) minmax(0,1.4fr)}}
+
+/* The phone overview is one instrument panel: activity, trend, then findings. */
+@media(max-width:760px){
+ html,body {background:#eeeae2;color-scheme:dark;}
+ body .shell {width:100%;padding:0 0 30px;}
+ .shell .topbar {background:#192c30;color:#fff;display:flex;align-items:center;flex-wrap:nowrap;gap:8px;min-height:54px;padding:8px 14px;margin:0;border:0;}
+ .shell .topbar .brand-mark {display:none}
+ .shell .topbar h1 {font:600 20px/1.1 system-ui,sans-serif;letter-spacing:-.05em;color:white}
+ .shell .topbar .eyebrow {font-size:10px;color:#c0d5cf}
+ .shell .top-actions {margin-left:auto;display:flex;width:auto;gap:6px;flex-wrap:nowrap;}
+ .shell .top-actions .live-pill {border:0;background:transparent;padding:2px;font-size:10px;}
+ .shell .top-actions button {min-width:30px;min-height:30px;height:32px;width:auto;padding:3px 6px;font-size:11px;}
+ .shell .section-nav {margin:0;background:#192c30;padding:0 10px 4px;gap:0;border:0}
+ .shell .section-nav a {font-size:12px;padding:8px;color:#dce7e0}
+ #overview {background:#f5f1e9;color:#192c30;padding:16px 16px 6px}
+ #overview .overview-title {margin:0 0 12px;color:#163237;font:normal 34px/1.05 Georgia,serif;letter-spacing:-.045em}
+ #overview .hero-grid {display:flex;flex-direction:column;gap:0}
+ #overview .activity-card {order:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;background:none;border:0;border-radius:0;padding:0 0 12px;}
+ #overview .activity-card .card-label {display:none}
+ #overview .activity-grid {width:100%;margin:0;gap:0;}
+ #overview .activity-grid > * {padding:0 8px;color:#193435;border-left:1px solid #b6c2b9}
+ #overview .activity-grid > :first-child {padding-left:0;border:0}
+ #overview .activity-grid strong {font:600 25px/1.1 system-ui,sans-serif}
+ #overview .activity-grid span {color:#41574e;text-transform:none}
+ #overview .activity-footer {margin:3px 0 0;width:100%;font-size:11px}
+ #overview .progress-track {width:100%;height:3px;background:#cdd5ca}
+ #overview .traffic-card {order:1;background:#183438;border:0;border-radius:0;margin:0 -16px;padding:15px 16px 10px}
+ #overview .traffic-card .card-label {font-size:17px;font-weight:550}
+ #overview .traffic-card #interfaceName {display:inline;font:12px ui-monospace,monospace;color:#b9cdc5}
+ #overview .traffic-rate-row {margin:10px 0 2px}
+ #overview .traffic-card .chart-wrap {height:125px}
+ #overview .traffic-card .traffic-sample-note {font-size:10px}
+ #overview .traffic-breakdown {margin-top:4px;padding-top:6px}
+ #overview .posture-card {order:2;border:0;border-radius:0;background:none;padding:14px 0;display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px}
+ #overview .posture-card .card-label {font-size:15px}
+ #overview .posture-card .risk-wrap {grid-column:1/-1;grid-row:2;margin:0;gap:12px}
+ #overview .risk-ring {width:48px}
+ #overview .risk-ring strong {font-size:17px}
+ #overview .risk-ring span {font-size:8px}
+ #overview .risk-copy h2 {font-size:14px;margin:2px 0}
+ #overview .risk-copy p {font-size:12px}
+ #overview .review-findings {grid-column:2;grid-row:1;margin:0;font-size:12px}
+ .shell .metric-strip {margin:0;border-radius:0;border:0}
+ .shell .dashboard-grid {padding:12px 10px;gap:10px;background:#eeeae2}
+}

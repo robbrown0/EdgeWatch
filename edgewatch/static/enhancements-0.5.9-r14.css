@@ -1,0 +1,2557 @@
+/* EdgeWatch 0.5.9 R12 enterprise administration workspace */
+body.edgewatch-management-open {
+  overflow: hidden;
+}
+
+.edgewatch-management-workspace {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  color: var(--text);
+  background:
+    radial-gradient(circle at 7% 8%, rgba(238,179,142,0.11), transparent 28%),
+    radial-gradient(circle at 92% 5%, rgba(238,179,142,0.12), transparent 26%),
+    linear-gradient(180deg, #141415 0%, #0e0e0f 64%, #0a0a0b 100%);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.edgewatch-management-workspace.open {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.edgewatch-management-header {
+  min-height: 82px;
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) auto minmax(260px, 1fr);
+  align-items: center;
+  gap: 22px;
+  padding: 14px 24px;
+  border-bottom: 1px solid rgba(166,166,167,0.14);
+  background: rgba(16,16,17,0.9);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.25);
+  backdrop-filter: blur(22px);
+}
+
+.edgewatch-management-brand,
+.edgewatch-management-brand-title,
+.edgewatch-management-context,
+.edgewatch-management-header-actions,
+.edgewatch-management-back,
+.edgewatch-management-account,
+.edgewatch-management-live,
+.edgewatch-management-hero-badge,
+.edgewatch-file-pill,
+.edgewatch-admin-action-buttons,
+.edgewatch-settings-admin-actions,
+.edgewatch-management-secondary,
+.edgewatch-management-primary {
+  display: flex;
+  align-items: center;
+}
+
+.edgewatch-management-brand {
+  min-width: 0;
+  gap: 13px;
+}
+
+.edgewatch-management-mark {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+}
+
+.edgewatch-management-mark svg {
+  width: 28px;
+  fill: #eeb38e;
+  stroke: none;
+}
+
+.edgewatch-management-brand .eyebrow {
+  margin-bottom: 4px;
+}
+
+.edgewatch-management-brand-title {
+  min-width: 0;
+  gap: 7px;
+  font-size: 20px;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
+
+.edgewatch-management-brand-title strong {
+  color: #f6dac5;
+}
+
+.edgewatch-management-brand-title span {
+  color: #959596;
+  font-weight: 550;
+}
+
+.edgewatch-management-context {
+  justify-content: center;
+  gap: 18px;
+}
+
+.edgewatch-management-live {
+  gap: 8px;
+  padding: 8px 11px;
+  border: 1px solid rgba(52, 211, 153, 0.22);
+  border-radius: 999px;
+  color: #b7d5cb;
+  background: rgba(16, 78, 62, 0.17);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.edgewatch-management-account {
+  gap: 9px;
+  min-width: 0;
+}
+
+.edgewatch-management-account-avatar {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border: 1px solid rgba(238,179,142,0.24);
+  border-radius: 11px;
+  color: #f6dac5;
+  background: linear-gradient(145deg, rgba(238,179,142,0.16), rgba(238,179,142,0.12));
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.edgewatch-management-account > span:last-child {
+  min-width: 0;
+}
+
+.edgewatch-management-account strong,
+.edgewatch-management-account small {
+  display: block;
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.edgewatch-management-account strong {
+  color: #f6dac5;
+  font-size: 12px;
+}
+
+.edgewatch-management-account small {
+  margin-top: 2px;
+  color: #8c8c8d;
+  font-size: 10px;
+}
+
+.edgewatch-management-header-actions {
+  justify-content: flex-end;
+  gap: 9px;
+}
+
+.edgewatch-management-back,
+.edgewatch-management-icon-button,
+.edgewatch-management-nav-item,
+.edgewatch-management-secondary,
+.edgewatch-management-primary,
+.edgewatch-management-danger-quiet {
+  border: 1px solid rgba(166,166,167,0.17);
+  color: #d6d6d7;
+  background: rgba(24,24,25,0.78);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+
+.edgewatch-management-back:hover,
+.edgewatch-management-icon-button:hover,
+.edgewatch-management-nav-item:hover,
+.edgewatch-management-secondary:hover,
+.edgewatch-management-danger-quiet:hover {
+  border-color: rgba(238,179,142,0.34);
+  color: #f6dac5;
+  background: rgba(40,40,41,0.88);
+}
+
+.edgewatch-management-back {
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 13px;
+  border-radius: 11px;
+  font-size: 12px;
+  font-weight: 760;
+}
+
+.edgewatch-management-icon-button {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 11px;
+}
+
+.edgewatch-management-icon {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 auto;
+  fill: currentColor;
+}
+
+.edgewatch-management-layout {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+}
+
+.edgewatch-management-rail {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 24px 16px 18px;
+  border-right: 1px solid rgba(166,166,167,0.12);
+  background: rgba(16,16,17,0.72);
+  overflow-y: auto;
+}
+
+.edgewatch-management-nav {
+  display: grid;
+  gap: 8px;
+}
+
+.edgewatch-management-nav-item {
+  width: 100%;
+  min-height: 68px;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  text-align: left;
+}
+
+.edgewatch-management-nav-item > svg {
+  width: 21px;
+  height: 21px;
+  justify-self: center;
+  color: #89898a;
+}
+
+.edgewatch-management-nav-item span,
+.edgewatch-management-nav-item strong,
+.edgewatch-management-nav-item small {
+  display: block;
+  min-width: 0;
+}
+
+.edgewatch-management-nav-item strong {
+  color: #d7d7d8;
+  font-size: 12px;
+}
+
+.edgewatch-management-nav-item small {
+  margin-top: 4px;
+  color: #858586;
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.edgewatch-management-nav-item.active {
+  border-color: rgba(238,179,142,0.34);
+  background: linear-gradient(135deg, rgba(63,63,64,0.42), rgba(238,179,142,0.22));
+  box-shadow: inset 3px 0 0 #eeb38e, 0 9px 25px rgba(0, 0, 0, 0.2);
+}
+
+.edgewatch-management-nav-item.active > svg,
+.edgewatch-management-nav-item.active strong {
+  color: #f6dac5;
+}
+
+.edgewatch-management-rail-card {
+  margin-top: auto;
+  padding: 14px;
+  border: 1px solid rgba(166,166,167,0.12);
+  border-radius: 14px;
+  background: rgba(23,23,24,0.66);
+}
+
+.edgewatch-management-rail-card span,
+.edgewatch-management-rail-card strong,
+.edgewatch-management-rail-card small {
+  display: block;
+}
+
+.edgewatch-management-rail-card span {
+  color: #79797a;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.15em;
+}
+
+.edgewatch-management-rail-card strong {
+  margin-top: 7px;
+  color: #f6dac5;
+  font-size: 12px;
+}
+
+.edgewatch-management-rail-card small {
+  margin-top: 6px;
+  color: #868687;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.edgewatch-management-main {
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.edgewatch-management-hero,
+.edgewatch-management-content {
+  width: min(100% - 48px, 1360px);
+  margin-inline: auto;
+}
+
+.edgewatch-management-hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 26px;
+  padding: 38px 0 24px;
+}
+
+.edgewatch-management-hero h1 {
+  margin: 6px 0 0;
+  font-size: clamp(29px, 4vw, 46px);
+  letter-spacing: -0.055em;
+}
+
+.edgewatch-management-subtitle {
+  max-width: 790px;
+  margin: 11px 0 0;
+  color: #a0a0a1;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.edgewatch-management-hero-badge {
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 10px 13px;
+  border: 1px solid rgba(52, 211, 153, 0.24);
+  border-radius: 999px;
+  color: #a7e8ce;
+  background: rgba(16, 78, 62, 0.2);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.edgewatch-management-hero-badge svg {
+  width: 16px;
+  height: 16px;
+}
+
+.edgewatch-management-content {
+  display: grid;
+  gap: 18px;
+  padding-bottom: 40px;
+}
+
+.edgewatch-management-loading {
+  min-height: 280px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(166,166,167,0.13);
+  border-radius: 20px;
+  color: #9e9e9f;
+  background: rgba(22,22,23,0.72);
+}
+
+.edgewatch-management-stats,
+.edgewatch-protection-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.edgewatch-management-stat,
+.edgewatch-protection-summary-card {
+  min-width: 0;
+  padding: 17px;
+  border: 1px solid rgba(166,166,167,0.13);
+  border-radius: 17px;
+  background: linear-gradient(145deg, rgba(30,30,31,0.94), rgba(20,20,21,0.86));
+  box-shadow: 0 15px 38px rgba(0, 0, 0, 0.18);
+}
+
+.edgewatch-management-stat span,
+.edgewatch-management-stat strong,
+.edgewatch-management-stat small,
+.edgewatch-protection-summary-card span,
+.edgewatch-protection-summary-card strong,
+.edgewatch-protection-summary-card small {
+  display: block;
+}
+
+.edgewatch-management-stat span,
+.edgewatch-protection-summary-card span {
+  color: #828283;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.edgewatch-management-stat strong,
+.edgewatch-protection-summary-card strong {
+  margin-top: 10px;
+  color: #f6dac5;
+  font-size: 22px;
+  letter-spacing: -0.04em;
+}
+
+.edgewatch-management-stat small,
+.edgewatch-protection-summary-card small {
+  margin-top: 7px;
+  color: #868687;
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.edgewatch-management-stat.good,
+.edgewatch-protection-summary-card.good {
+  border-color: rgba(52, 211, 153, 0.2);
+}
+
+.edgewatch-management-stat.warn,
+.edgewatch-protection-summary-card.warn {
+  border-color: rgba(251, 191, 36, 0.23);
+}
+
+.edgewatch-protection-summary-card.bad {
+  border-color: rgba(251, 113, 133, 0.24);
+}
+
+.edgewatch-management-panel {
+  min-width: 0;
+  padding: 22px;
+  border: 1px solid rgba(166,166,167,0.13);
+  border-radius: 20px;
+  background: linear-gradient(145deg, rgba(27,27,28,0.94), rgba(19,19,20,0.88));
+  box-shadow: 0 18px 52px rgba(0, 0, 0, 0.21);
+}
+
+.edgewatch-management-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+  margin-bottom: 19px;
+}
+
+.edgewatch-management-panel-header h2 {
+  margin-top: 4px;
+  font-size: 19px;
+}
+
+.edgewatch-management-panel-header p:not(.eyebrow) {
+  max-width: 760px;
+  margin: 7px 0 0;
+  color: #959596;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.edgewatch-credential-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.edgewatch-credential-card {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid rgba(166,166,167,0.13);
+  border-radius: 16px;
+  background: rgba(16,16,17,0.56);
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.edgewatch-credential-card.clear-pending {
+  border-color: rgba(251, 191, 36, 0.32);
+  background: rgba(90, 55, 4, 0.12);
+}
+
+.edgewatch-credential-header {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 11px;
+}
+
+.edgewatch-credential-icon {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(238,179,142,0.18);
+  border-radius: 12px;
+  color: #eeb38e;
+  background: rgba(49,49,50,0.25);
+}
+
+.edgewatch-credential-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.edgewatch-credential-header h3 {
+  margin: 1px 0 0;
+  color: #f6dac5;
+  font-size: 13px;
+}
+
+.edgewatch-credential-header p {
+  margin: 5px 0 0;
+  color: #888889;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.edgewatch-credential-status {
+  padding: 5px 8px;
+  border: 1px solid rgba(166,166,167,0.16);
+  border-radius: 999px;
+  color: #959596;
+  background: rgba(30,30,31,0.65);
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.edgewatch-credential-status.configured {
+  border-color: rgba(52, 211, 153, 0.24);
+  color: #9ce9c8;
+  background: rgba(16, 78, 62, 0.2);
+}
+
+.edgewatch-stored-secret {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 15px;
+  padding: 11px 12px;
+  border: 1px solid rgba(166,166,167,0.11);
+  border-radius: 12px;
+  background: rgba(12,12,13,0.65);
+}
+
+.edgewatch-stored-secret > div {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.edgewatch-stored-secret span,
+.edgewatch-stored-secret-value {
+  display: block;
+}
+
+.edgewatch-stored-secret span {
+  color: #7a7a7b;
+  font-size: 8px;
+  font-weight: 850;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.edgewatch-stored-secret-value {
+  width: 100%;
+  min-width: 0;
+  margin-top: 5px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  overflow: hidden;
+  color: #d7d7d8;
+  background: transparent;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.edgewatch-stored-secret-value:focus {
+  color: #f6dac5;
+}
+
+.edgewatch-stored-secret-value.missing {
+  color: #848485;
+  font-family: inherit;
+  cursor: default;
+}
+
+.edgewatch-secret-inspect,
+.edgewatch-secret-input-eye {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+}
+
+.edgewatch-credential-editor {
+  margin-top: 12px;
+}
+
+.edgewatch-secret-input-wrap {
+  position: relative;
+}
+
+.edgewatch-secret-input-wrap .edgewatch-admin-input {
+  min-height: 44px;
+  padding-right: 48px;
+}
+
+.edgewatch-secret-input-eye {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  border: 0;
+  background: transparent;
+}
+
+.edgewatch-credential-editor small {
+  display: block;
+  margin-top: 7px;
+  color: #7b7b7c;
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+.edgewatch-credential-pending {
+  margin-top: 11px;
+  padding: 9px 10px;
+  border: 1px solid rgba(251, 191, 36, 0.2);
+  border-radius: 10px;
+  color: #e9c86f;
+  background: rgba(120, 78, 7, 0.14);
+  font-size: 10px;
+}
+
+.edgewatch-credential-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 13px;
+}
+
+.edgewatch-management-secondary,
+.edgewatch-management-primary,
+.edgewatch-management-danger-quiet {
+  justify-content: center;
+  gap: 7px;
+  min-height: 39px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 820;
+}
+
+.edgewatch-management-primary {
+  border-color: rgba(238,179,142,0.34);
+  color: #f6dac5;
+  background: linear-gradient(135deg, rgba(238,179,142,0.72), rgba(238,179,142,0.62));
+  box-shadow: 0 10px 26px rgba(79,79,80,0.18);
+}
+
+.edgewatch-management-primary:hover {
+  border-color: rgba(238,179,142,0.62);
+  transform: translateY(-1px);
+}
+
+.edgewatch-management-primary:disabled,
+.edgewatch-management-secondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.edgewatch-management-danger-quiet {
+  color: #d897a3;
+}
+
+.edgewatch-file-pill {
+  max-width: 460px;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(166,166,167,0.13);
+  border-radius: 10px;
+  color: #a1a1a2;
+  background: rgba(14,14,15,0.56);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  overflow: hidden;
+}
+
+.edgewatch-file-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.edgewatch-code-editor-shell {
+  overflow: hidden;
+  border: 1px solid rgba(166,166,167,0.14);
+  border-radius: 15px;
+  background: #0b0b0c;
+}
+
+.edgewatch-code-editor-toolbar {
+  display: flex;
+  justify-content: space-between;
+  padding: 9px 13px;
+  border-bottom: 1px solid rgba(166,166,167,0.11);
+  color: #7e7e7f;
+  background: rgba(26,26,27,0.72);
+  font-size: 9px;
+  font-weight: 850;
+  letter-spacing: 0.1em;
+}
+
+.edgewatch-full-editor {
+  width: 100%;
+  min-height: 390px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  resize: vertical;
+  background: transparent;
+}
+
+.edgewatch-config-guardrails {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 13px;
+}
+
+.edgewatch-config-guardrails > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid rgba(52, 211, 153, 0.12);
+  border-radius: 11px;
+  color: #959596;
+  background: rgba(16, 78, 62, 0.09);
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+.edgewatch-config-guardrails svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  color: #5ed6a6;
+}
+
+.edgewatch-admin-action-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: minmax(180px, 0.8fr) minmax(240px, 1.4fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 13px 15px;
+  border: 1px solid rgba(238,179,142,0.2);
+  border-radius: 16px;
+  background: rgba(20,20,21,0.94);
+  box-shadow: 0 18px 52px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(22px);
+}
+
+.edgewatch-admin-action-bar strong,
+.edgewatch-admin-action-bar small {
+  display: block;
+}
+
+.edgewatch-admin-action-bar strong {
+  color: #f6dac5;
+  font-size: 11px;
+}
+
+.edgewatch-admin-change-state.dirty {
+  color: #f4cf72;
+}
+
+.edgewatch-admin-action-bar small {
+  margin-top: 4px;
+  color: #848485;
+  font-size: 9px;
+}
+
+.edgewatch-admin-status-inline {
+  min-width: 0;
+  margin: 0;
+  padding: 9px 11px;
+  font-size: 9px;
+  overflow-wrap: anywhere;
+}
+
+.edgewatch-admin-action-buttons {
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.edgewatch-protection-intro .edgewatch-management-panel-header {
+  margin-bottom: 14px;
+}
+
+.edgewatch-protection-flow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.edgewatch-protection-flow > div {
+  position: relative;
+  padding: 12px;
+  border: 1px solid rgba(238,179,142,0.13);
+  border-radius: 12px;
+  background: rgba(20,20,21,0.55);
+}
+
+.edgewatch-protection-flow > div:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -10px;
+  width: 10px;
+  height: 1px;
+  background: rgba(238,179,142,0.28);
+}
+
+.edgewatch-protection-flow strong,
+.edgewatch-protection-flow small {
+  display: block;
+}
+
+.edgewatch-protection-flow strong {
+  color: #f6dac5;
+  font-size: 11px;
+}
+
+.edgewatch-protection-flow small {
+  margin-top: 5px;
+  color: #868687;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.edgewatch-protection-workspace-panel {
+  overflow: hidden;
+}
+
+.edgewatch-protection-center-full {
+  display: grid;
+  gap: 16px;
+}
+
+.edgewatch-protection-center-full .edgewatch-protection-tabs {
+  position: sticky;
+  top: -1px;
+  z-index: 3;
+  display: flex;
+  gap: 6px;
+  padding: 7px;
+  border: 1px solid rgba(166,166,167,0.12);
+  border-radius: 13px;
+  background: rgba(18,18,19,0.92);
+  overflow-x: auto;
+}
+
+.edgewatch-protection-center-full .edgewatch-protection-tabs button {
+  flex: 0 0 auto;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: #919192;
+  background: transparent;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.edgewatch-protection-center-full .edgewatch-protection-tabs button.active {
+  border-color: rgba(238,179,142,0.24);
+  color: #f6dac5;
+  background: rgba(58,58,59,0.34);
+}
+
+.edgewatch-protection-center-full .edgewatch-protection-panel {
+  padding-top: 2px;
+}
+
+.edgewatch-protection-center-full .edgewatch-protection-manual,
+.edgewatch-protection-center-full .edgewatch-protection-policy-fields {
+  gap: 9px;
+}
+
+.edgewatch-protection-center-full .edgewatch-protection-table-wrap {
+  border: 1px solid rgba(166,166,167,0.12);
+  border-radius: 14px;
+  background: rgba(12,12,13,0.52);
+}
+
+.edgewatch-protection-center-full .edgewatch-protection-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  color: #8d8d8e;
+  background: #1c1c1d;
+}
+
+.edgewatch-settings-admin-launch {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 13px;
+  padding: 16px;
+  margin-bottom: 20px;
+  border: 1px solid rgba(238,179,142,0.22);
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(54,54,55,0.28), rgba(238,179,142,0.16));
+}
+
+.edgewatch-settings-admin-icon {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(238,179,142,0.24);
+  border-radius: 14px;
+  color: #f6dac5;
+  background: rgba(50,50,51,0.25);
+}
+
+.edgewatch-settings-admin-launch h3 {
+  margin: 4px 0 0;
+  font-size: 15px;
+}
+
+.edgewatch-settings-admin-launch p:not(.eyebrow) {
+  margin: 7px 0 0;
+  color: #969697;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.edgewatch-settings-admin-actions {
+  grid-column: 1 / -1;
+  gap: 8px;
+}
+
+@media (max-width: 1050px) {
+  .edgewatch-management-header {
+    grid-template-columns: minmax(230px, 1fr) auto;
+  }
+  .edgewatch-management-context {
+    display: none;
+  }
+  .edgewatch-management-layout {
+    grid-template-columns: 210px minmax(0, 1fr);
+  }
+  .edgewatch-management-stats,
+  .edgewatch-protection-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .edgewatch-config-guardrails {
+    grid-template-columns: 1fr;
+  }
+  .edgewatch-admin-action-bar {
+    grid-template-columns: 1fr auto;
+  }
+  .edgewatch-admin-status-inline {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+@media (max-width: 760px) {
+  .edgewatch-management-header {
+    min-height: 70px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 10px 12px;
+  }
+  .edgewatch-management-mark {
+    width: 42px;
+    height: 42px;
+  }
+  .edgewatch-management-brand .eyebrow,
+  .edgewatch-management-brand-title span,
+  .edgewatch-management-back span {
+    display: none;
+  }
+  .edgewatch-management-brand-title {
+    font-size: 18px;
+  }
+  .edgewatch-management-back {
+    width: 40px;
+    padding: 0;
+    justify-content: center;
+  }
+  .edgewatch-management-layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .edgewatch-management-rail {
+    display: block;
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 1px solid rgba(166,166,167,0.12);
+    overflow-x: auto;
+  }
+  .edgewatch-management-nav {
+    display: flex;
+    min-width: max-content;
+    gap: 7px;
+  }
+  .edgewatch-management-nav-item {
+    width: auto;
+    min-height: 43px;
+    grid-template-columns: 20px auto;
+    padding: 8px 11px;
+    border-radius: 11px;
+  }
+  .edgewatch-management-nav-item small,
+  .edgewatch-management-rail-card {
+    display: none;
+  }
+  .edgewatch-management-nav-item strong {
+    font-size: 10px;
+  }
+  .edgewatch-management-hero,
+  .edgewatch-management-content {
+    width: min(100% - 24px, 1360px);
+  }
+  .edgewatch-management-hero {
+    align-items: flex-start;
+    padding: 24px 0 17px;
+  }
+  .edgewatch-management-hero h1 {
+    font-size: 31px;
+  }
+  .edgewatch-management-hero-badge {
+    display: none;
+  }
+  .edgewatch-management-stats,
+  .edgewatch-protection-summary-grid,
+  .edgewatch-credential-grid,
+  .edgewatch-protection-flow {
+    grid-template-columns: 1fr;
+  }
+  .edgewatch-management-panel {
+    padding: 15px;
+    border-radius: 16px;
+  }
+  .edgewatch-management-panel-header {
+    display: grid;
+    gap: 12px;
+  }
+  .edgewatch-file-pill {
+    max-width: 100%;
+  }
+  .edgewatch-credential-header {
+    grid-template-columns: 38px minmax(0, 1fr);
+  }
+  .edgewatch-credential-status {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .edgewatch-full-editor {
+    min-height: 330px;
+  }
+  .edgewatch-admin-action-bar {
+    position: static;
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .edgewatch-admin-status-inline {
+    grid-column: auto;
+    grid-row: auto;
+  }
+  .edgewatch-admin-action-buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .edgewatch-protection-flow > div:not(:last-child)::after {
+    display: none;
+  }
+  .edgewatch-protection-center-full .edgewatch-protection-manual {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .edgewatch-management-workspace,
+  .edgewatch-management-primary,
+  .edgewatch-management-secondary,
+  .edgewatch-management-nav-item {
+    transition: none;
+  }
+}
+
+/* R12 management lifecycle and structured administration */
+.edgewatch-management-workspace[hidden] {
+  display: none !important;
+  pointer-events: none !important;
+}
+
+.edgewatch-management-workspace:not(.open) {
+  pointer-events: none;
+}
+
+.edgewatch-management-workspace.open {
+  pointer-events: auto;
+}
+
+.edgewatch-linode-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.25fr) repeat(2, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.edgewatch-linode-toggle,
+.edgewatch-linode-field {
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid rgba(166,166,167,0.13);
+  border-radius: 15px;
+  background: rgba(16,16,17,0.56);
+}
+
+.edgewatch-linode-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.edgewatch-linode-toggle strong,
+.edgewatch-linode-toggle small,
+.edgewatch-linode-field > span,
+.edgewatch-linode-field > small {
+  display: block;
+}
+
+.edgewatch-linode-toggle strong,
+.edgewatch-linode-field > span {
+  color: #f6dac5;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.edgewatch-linode-toggle small,
+.edgewatch-linode-field > small {
+  margin-top: 6px;
+  color: #888889;
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+.edgewatch-linode-field .edgewatch-admin-input {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 10px;
+}
+
+.edgewatch-linode-note {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(238,179,142,0.12);
+  border-radius: 11px;
+  color: #8e8e8f;
+  background: rgba(49,49,50,0.11);
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.edgewatch-console-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.9fr) minmax(380px, 1.1fr);
+  gap: 14px;
+}
+
+.edgewatch-console-preferences,
+.edgewatch-console-sessions {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid rgba(166,166,167,0.13);
+  border-radius: 16px;
+  background: rgba(16,16,17,0.56);
+}
+
+.edgewatch-console-preferences h3,
+.edgewatch-console-sessions h3 {
+  margin: 0 0 12px;
+  color: #f6dac5;
+  font-size: 13px;
+}
+
+.edgewatch-console-preferences .edgewatch-setting-row {
+  margin-top: 9px;
+}
+
+.edgewatch-console-preferences > .edgewatch-management-secondary {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.edgewatch-console-session-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.edgewatch-console-session-header .edgewatch-active-summary {
+  margin: 4px 0 0;
+}
+
+.edgewatch-console-user-list {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+@media (max-width: 1050px) {
+  .edgewatch-linode-grid,
+  .edgewatch-console-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .edgewatch-linode-toggle {
+    align-items: flex-start;
+  }
+
+  .edgewatch-console-session-header {
+    display: grid;
+  }
+
+  .edgewatch-console-session-header .edgewatch-management-secondary {
+    width: 100%;
+  }
+}
+
+/* R12 notification provider and coordinated public entry-point controls */
+.edgewatch-notification-panel,
+.edgewatch-landing-panel {
+  overflow: hidden;
+}
+
+.edgewatch-notification-provider-bar,
+.edgewatch-landing-current {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 15px 16px;
+  border: 1px solid rgba(238,179,142,0.16);
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(49,49,50,0.22), rgba(55,55,56,0.18));
+}
+
+.edgewatch-notification-provider-identity,
+.edgewatch-landing-current > div {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.edgewatch-notification-provider-icon,
+.edgewatch-landing-icon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border: 1px solid rgba(238,179,142,0.22);
+  border-radius: 13px;
+  color: #f6dac5;
+  background: rgba(49,49,50,0.29);
+}
+
+.edgewatch-notification-provider-icon svg,
+.edgewatch-landing-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.edgewatch-notification-provider-identity strong,
+.edgewatch-notification-provider-identity small,
+.edgewatch-landing-current span,
+.edgewatch-landing-current strong,
+.edgewatch-landing-current small {
+  display: block;
+}
+
+.edgewatch-notification-provider-identity strong,
+.edgewatch-landing-current strong {
+  color: #f6dac5;
+  font-size: 13px;
+}
+
+.edgewatch-notification-provider-identity small,
+.edgewatch-landing-current small {
+  margin-top: 4px;
+  color: #888889;
+  font-size: 9px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.edgewatch-landing-current > div > div {
+  min-width: 0;
+}
+
+.edgewatch-landing-current > div > div > span {
+  color: #7e7e7f;
+  font-size: 8px;
+  font-weight: 850;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.edgewatch-notification-state,
+.edgewatch-landing-health {
+  flex: 0 0 auto;
+  padding: 6px 9px;
+  border: 1px solid rgba(166,166,167,0.18);
+  border-radius: 999px;
+  color: #a0a0a1;
+  background: rgba(30,30,31,0.66);
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.edgewatch-notification-state.enabled,
+.edgewatch-landing-health.good {
+  border-color: rgba(52, 211, 153, 0.25);
+  color: #9ce9c8;
+  background: rgba(16, 78, 62, 0.2);
+}
+
+.edgewatch-notification-state.disabled,
+.edgewatch-landing-health.warn {
+  border-color: rgba(251, 191, 36, 0.24);
+  color: #e8c56c;
+  background: rgba(120, 78, 7, 0.15);
+}
+
+.edgewatch-notification-form,
+.edgewatch-landing-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.edgewatch-notification-toggle,
+.edgewatch-landing-confirmation {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 14px;
+  border: 1px solid rgba(166,166,167,0.12);
+  border-radius: 13px;
+  background: rgba(16,16,17,0.54);
+  cursor: pointer;
+}
+
+.edgewatch-notification-toggle > span:first-child,
+.edgewatch-landing-confirmation > span {
+  min-width: 0;
+}
+
+.edgewatch-notification-toggle strong,
+.edgewatch-notification-toggle small,
+.edgewatch-landing-confirmation strong,
+.edgewatch-landing-confirmation small {
+  display: block;
+}
+
+.edgewatch-notification-toggle strong,
+.edgewatch-landing-confirmation strong {
+  color: #f6dac5;
+  font-size: 10px;
+}
+
+.edgewatch-notification-toggle small,
+.edgewatch-landing-confirmation small {
+  margin-top: 4px;
+  color: #848485;
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+.edgewatch-notification-secret-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.edgewatch-notification-test-status {
+  margin-top: 13px;
+}
+
+.edgewatch-landing-host-field {
+  grid-column: 1 / -1;
+}
+
+.edgewatch-landing-callback {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 14px;
+  border: 1px solid rgba(238,179,142,0.14);
+  border-radius: 13px;
+  background: rgba(49,49,50,0.12);
+}
+
+.edgewatch-landing-callback > div {
+  min-width: 0;
+}
+
+.edgewatch-landing-callback span,
+.edgewatch-landing-callback code {
+  display: block;
+}
+
+.edgewatch-landing-callback span {
+  color: #7e7e7f;
+  font-size: 8px;
+  font-weight: 850;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.edgewatch-landing-callback code {
+  margin-top: 5px;
+  overflow: hidden;
+  color: #f6dac5;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.edgewatch-landing-copy {
+  flex: 0 0 auto;
+}
+
+.edgewatch-landing-confirmation {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
+  border-color: rgba(166,166,167,0.12);
+}
+
+.edgewatch-landing-confirmation.required {
+  border-color: rgba(251, 191, 36, 0.28);
+  background: rgba(120, 78, 7, 0.12);
+}
+
+.edgewatch-landing-confirmation input {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  accent-color: #eeb38e;
+}
+
+.edgewatch-landing-checks {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 14px;
+}
+
+.edgewatch-landing-check {
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px;
+  border: 1px solid rgba(166,166,167,0.12);
+  border-radius: 12px;
+  background: rgba(16,16,17,0.5);
+}
+
+.edgewatch-landing-check.good {
+  border-color: rgba(52, 211, 153, 0.17);
+}
+
+.edgewatch-landing-check.warn {
+  border-color: rgba(251, 191, 36, 0.2);
+}
+
+.edgewatch-landing-check > svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  color: #5ed6a6;
+}
+
+.edgewatch-landing-check.warn > svg {
+  color: #e9c86f;
+}
+
+.edgewatch-landing-check strong,
+.edgewatch-landing-check small {
+  display: block;
+}
+
+.edgewatch-landing-check strong {
+  color: #dadadb;
+  font-size: 9px;
+}
+
+.edgewatch-landing-check small {
+  margin-top: 4px;
+  color: #828283;
+  font-size: 8px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.edgewatch-landing-workflow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 14px;
+}
+
+.edgewatch-landing-step {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid rgba(238,179,142,0.15);
+  border-radius: 12px;
+  background: rgba(55,55,56,0.1);
+}
+
+.edgewatch-landing-step > span {
+  color: #eeb38e;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 9px;
+  font-weight: 900;
+}
+
+.edgewatch-landing-step strong,
+.edgewatch-landing-step small {
+  display: block;
+}
+
+.edgewatch-landing-step strong {
+  color: #e0e0e1;
+  font-size: 9px;
+}
+
+.edgewatch-landing-step small {
+  margin-top: 4px;
+  color: #848485;
+  font-size: 8px;
+  line-height: 1.45;
+}
+
+.edgewatch-admin-redirect-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.edgewatch-admin-redirect-status .edgewatch-management-primary {
+  flex: 0 0 auto;
+}
+
+.edgewatch-session-expired {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(8,8,9,0.82);
+  backdrop-filter: blur(15px);
+}
+
+.edgewatch-session-expired-card {
+  width: min(480px, 100%);
+  padding: 28px;
+  border: 1px solid rgba(238,179,142,0.25);
+  border-radius: 22px;
+  background:
+    radial-gradient(circle at 10% 0%, rgba(238,179,142,0.12), transparent 42%),
+    linear-gradient(145deg, rgba(27,27,28,0.98), rgba(14,14,15,0.98));
+  box-shadow: 0 26px 80px rgba(0, 0, 0, 0.55);
+  text-align: center;
+}
+
+.edgewatch-session-expired-icon {
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 17px;
+  border: 1px solid rgba(251, 191, 36, 0.25);
+  border-radius: 18px;
+  color: #f4cf72;
+  background: rgba(120, 78, 7, 0.16);
+}
+
+.edgewatch-session-expired-icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.edgewatch-session-expired-card h2 {
+  margin: 0;
+  color: #f6dac5;
+  font-size: 22px;
+  letter-spacing: -0.03em;
+}
+
+.edgewatch-session-expired-card p {
+  margin: 10px auto 19px;
+  color: #969697;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.edgewatch-session-expired-card .edgewatch-management-primary {
+  width: 100%;
+}
+
+@media (max-width: 1050px) {
+  .edgewatch-landing-checks,
+  .edgewatch-landing-workflow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .edgewatch-notification-provider-bar,
+  .edgewatch-landing-current {
+    align-items: flex-start;
+  }
+
+  .edgewatch-notification-form,
+  .edgewatch-landing-form,
+  .edgewatch-notification-secret-grid,
+  .edgewatch-landing-checks,
+  .edgewatch-landing-workflow {
+    grid-template-columns: 1fr;
+  }
+
+  .edgewatch-notification-toggle {
+    align-items: flex-start;
+  }
+
+  .edgewatch-admin-redirect-status {
+    display: grid;
+  }
+
+  .edgewatch-admin-redirect-status .edgewatch-management-primary {
+    width: 100%;
+  }
+}
+
+/* R13 reputation architecture and provider administration */
+.edgewatch-reputation-panel {
+  color: var(--text);
+  display: grid;
+  gap: 1.25rem;
+}
+
+.edgewatch-reputation-mode,
+.edgewatch-reputation-credential-state {
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  display: inline-flex;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 0.42rem 0.68rem;
+  text-transform: uppercase;
+}
+
+.edgewatch-reputation-mode,
+.edgewatch-reputation-credential-state.good {
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+  border-color: color-mix(in srgb, var(--green) 28%, var(--line));
+  color: var(--green);
+}
+
+.edgewatch-reputation-credential-state.warn {
+  background: color-mix(in srgb, var(--amber) 10%, transparent);
+  border-color: color-mix(in srgb, var(--amber) 28%, var(--line));
+  color: var(--amber);
+}
+
+.edgewatch-reputation-credential-state.neutral {
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.edgewatch-reputation-safety,
+.edgewatch-reputation-master,
+.edgewatch-reputation-provider-card,
+.edgewatch-reputation-tester,
+.edgewatch-reputation-diagnostics,
+.edgewatch-reputation-context {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+
+.edgewatch-reputation-safety {
+  align-items: flex-start;
+  display: flex;
+  gap: 0.9rem;
+  padding: 1rem 1.1rem;
+}
+
+.edgewatch-reputation-safety .edgewatch-management-icon {
+  flex: 0 0 auto;
+  height: 1.35rem;
+  margin-top: 0.1rem;
+  width: 1.35rem;
+}
+
+.edgewatch-reputation-safety strong,
+.edgewatch-reputation-safety p,
+.edgewatch-reputation-provider-card > header strong,
+.edgewatch-reputation-provider-card > header p,
+.edgewatch-reputation-tester > div:first-child strong,
+.edgewatch-reputation-tester > div:first-child p {
+  display: block;
+  margin: 0;
+}
+
+.edgewatch-reputation-safety p,
+.edgewatch-reputation-provider-card > header p,
+.edgewatch-reputation-tester > div:first-child p,
+.edgewatch-reputation-result-copy,
+.edgewatch-reputation-provider-result small,
+.edgewatch-reputation-provider-result > div span {
+  color: var(--muted);
+}
+
+.edgewatch-reputation-safety p,
+.edgewatch-reputation-provider-card > header p {
+  line-height: 1.55;
+  margin-top: 0.25rem;
+}
+
+.edgewatch-reputation-stats,
+.edgewatch-reputation-common-grid,
+.edgewatch-reputation-provider-grid,
+.edgewatch-reputation-provider-options,
+.edgewatch-reputation-result-summary,
+.edgewatch-reputation-result-providers,
+.edgewatch-reputation-context-grid {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.edgewatch-reputation-stats,
+.edgewatch-reputation-common-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.edgewatch-reputation-provider-grid,
+.edgewatch-reputation-result-providers {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.edgewatch-reputation-master,
+.edgewatch-reputation-provider-card,
+.edgewatch-reputation-tester,
+.edgewatch-reputation-diagnostics,
+.edgewatch-reputation-context {
+  padding: 1rem;
+}
+
+.edgewatch-reputation-provider-card {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.edgewatch-reputation-provider-card > header {
+  align-items: flex-start;
+  display: flex;
+  gap: 0.8rem;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.edgewatch-reputation-provider-card > header > div,
+.edgewatch-reputation-provider-result,
+.edgewatch-reputation-fact {
+  min-width: 0;
+}
+
+.edgewatch-reputation-provider-card > header p {
+  font-size: 0.82rem;
+}
+
+.edgewatch-reputation-capabilities {
+  color: var(--cyan);
+  display: block;
+  margin-top: 0.45rem;
+}
+
+.edgewatch-reputation-credential-state {
+  flex: 0 0 auto;
+}
+
+.edgewatch-reputation-provider-options {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.edgewatch-reputation-credential-card {
+  box-shadow: none;
+  margin: 0;
+}
+
+.edgewatch-reputation-tester,
+.edgewatch-reputation-diagnostics,
+.edgewatch-reputation-context {
+  display: grid;
+  gap: 1rem;
+}
+
+.edgewatch-reputation-diagnostics h3,
+.edgewatch-reputation-context h4 {
+  margin: 0;
+}
+
+.edgewatch-reputation-test-controls {
+  align-items: center;
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: minmax(12rem, 1fr) auto auto;
+}
+
+.edgewatch-reputation-force {
+  align-items: center;
+  display: inline-flex;
+  font-size: 0.82rem;
+  font-weight: 700;
+  gap: 0.45rem;
+  white-space: nowrap;
+}
+
+.edgewatch-reputation-query-result:empty {
+  display: none;
+}
+
+.edgewatch-reputation-query-result {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.edgewatch-reputation-result-summary,
+.edgewatch-reputation-context-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.edgewatch-reputation-result-summary {
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 0.95rem;
+}
+
+.edgewatch-reputation-result-summary.good,
+.edgewatch-reputation-result-summary.low_concern {
+  border-color: color-mix(in srgb, var(--green) 30%, var(--line));
+}
+
+.edgewatch-reputation-result-summary.suspicious,
+.edgewatch-reputation-result-summary.high_risk {
+  border-color: color-mix(in srgb, var(--amber) 35%, var(--line));
+}
+
+.edgewatch-reputation-result-summary.malicious {
+  border-color: color-mix(in srgb, var(--red) 40%, var(--line));
+}
+
+.edgewatch-reputation-fact {
+  overflow-wrap: anywhere;
+}
+
+.edgewatch-reputation-fact span,
+.edgewatch-reputation-fact strong {
+  display: block;
+}
+
+.edgewatch-reputation-fact span {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.edgewatch-reputation-fact strong {
+  font-size: 1rem;
+  margin-top: 0.2rem;
+  text-transform: capitalize;
+}
+
+.edgewatch-reputation-result-copy {
+  line-height: 1.55;
+  margin: 0;
+}
+
+.edgewatch-reputation-provider-result {
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--muted);
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+  padding: 0.85rem;
+}
+
+.edgewatch-reputation-provider-result.clean {
+  border-left-color: var(--green);
+}
+
+.edgewatch-reputation-provider-result.suspicious,
+.edgewatch-reputation-provider-result.informational {
+  border-left-color: var(--amber);
+}
+
+.edgewatch-reputation-provider-result.malicious {
+  border-left-color: var(--red);
+}
+
+.edgewatch-reputation-provider-result > div {
+  align-items: center;
+  display: flex;
+  gap: 0.6rem;
+  justify-content: space-between;
+}
+
+.edgewatch-reputation-provider-result > div span {
+  font-size: 0.72rem;
+  text-transform: capitalize;
+}
+
+.edgewatch-reputation-provider-result p {
+  line-height: 1.45;
+  margin: 0.55rem 0 0.4rem;
+  overflow-wrap: anywhere;
+}
+
+.edgewatch-reputation-observations {
+  border-top: 1px solid var(--line);
+  padding-top: 0.75rem;
+}
+
+.edgewatch-reputation-observations summary {
+  color: var(--cyan);
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.edgewatch-reputation-observations p {
+  color: var(--muted);
+  margin: 0.65rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.edgewatch-reputation-panel :is(input, select, button, summary):focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 3px;
+}
+
+.edgewatch-reputation-panel :is(input, select, button):disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+@media (max-width: 980px) {
+  .edgewatch-reputation-common-grid,
+  .edgewatch-reputation-provider-grid,
+  .edgewatch-reputation-result-providers,
+  .edgewatch-reputation-context-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .edgewatch-reputation-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 680px) {
+  .edgewatch-reputation-stats,
+  .edgewatch-reputation-provider-options,
+  .edgewatch-reputation-result-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .edgewatch-reputation-test-controls {
+    align-items: stretch;
+    grid-template-columns: 1fr;
+  }
+
+  .edgewatch-reputation-test-controls button {
+    width: 100%;
+  }
+
+  .edgewatch-reputation-provider-card > header {
+    display: grid;
+  }
+
+  .edgewatch-reputation-credential-state {
+    justify-self: start;
+  }
+}
+
+/* EdgeWatch 0.5.9 R14 reputation operations workspace */
+.edgewatch-reputation-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--panel-strong) 88%, transparent);
+}
+
+.edgewatch-reputation-tab {
+  min-height: 42px;
+  padding: 9px 16px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  color: var(--muted);
+  background: transparent;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.edgewatch-reputation-tab:hover,
+.edgewatch-reputation-tab:focus-visible {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--cyan) 28%, var(--line));
+  outline: none;
+}
+
+.edgewatch-reputation-tab.active {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--cyan) 34%, var(--line));
+  background: color-mix(in srgb, var(--cyan) 12%, var(--panel));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cyan) 8%, transparent);
+}
+
+.edgewatch-reputation-tab-body {
+  display: grid;
+  gap: 18px;
+}
+
+.edgewatch-reputation-live-safety {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 15px 17px;
+  border: 1px solid color-mix(in srgb, var(--green) 22%, var(--line));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--green) 10%, var(--panel));
+}
+
+.edgewatch-reputation-live-safety p {
+  flex: 1 1 420px;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.edgewatch-reputation-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--panel-strong);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.045em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.edgewatch-reputation-badge.good,
+.edgewatch-reputation-badge.informational,
+.edgewatch-reputation-badge.fresh,
+.edgewatch-reputation-badge.enabled,
+.edgewatch-reputation-badge.observe-only,
+.edgewatch-reputation-badge.eligible {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 30%, var(--line));
+  background: color-mix(in srgb, var(--green) 10%, var(--panel));
+}
+
+.edgewatch-reputation-badge.suspicious,
+.edgewatch-reputation-badge.low-concern,
+.edgewatch-reputation-badge.high-risk,
+.edgewatch-reputation-badge.pending,
+.edgewatch-reputation-badge.manual,
+.edgewatch-reputation-badge.legacy {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 30%, var(--line));
+  background: color-mix(in srgb, var(--amber) 10%, var(--panel));
+}
+
+.edgewatch-reputation-badge.malicious,
+.edgewatch-reputation-badge.provider-error,
+.edgewatch-reputation-badge.error,
+.edgewatch-reputation-badge.rate-limited {
+  color: var(--red);
+  border-color: color-mix(in srgb, var(--red) 34%, var(--line));
+  background: color-mix(in srgb, var(--red) 10%, var(--panel));
+}
+
+.edgewatch-reputation-badge.cached,
+.edgewatch-reputation-badge.not-applicable,
+.edgewatch-reputation-badge.disabled,
+.edgewatch-reputation-badge.outbound,
+.edgewatch-reputation-badge.not-eligible,
+.edgewatch-reputation-badge.unknown,
+.edgewatch-reputation-badge.unrated {
+  color: var(--muted);
+  border-color: color-mix(in srgb, var(--line) 88%, transparent);
+  background: var(--panel-strong);
+}
+
+.edgewatch-reputation-live-controls {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: 16px;
+  background: var(--panel);
+}
+
+.edgewatch-reputation-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  gap: 11px;
+}
+
+.edgewatch-reputation-filter {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.edgewatch-reputation-filter > span {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.edgewatch-reputation-live-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.edgewatch-reputation-auto-scroll {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.edgewatch-reputation-live-status {
+  margin: 0;
+}
+
+.edgewatch-reputation-activity-list {
+  display: grid;
+  gap: 8px;
+  min-height: 120px;
+}
+
+.edgewatch-reputation-activity-row {
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: 15px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.edgewatch-reputation-activity-row[open] {
+  border-color: color-mix(in srgb, var(--cyan) 28%, var(--line));
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--panel-strong) 70%, transparent);
+}
+
+.edgewatch-reputation-activity-summary {
+  display: grid;
+  grid-template-columns: minmax(105px, 0.65fr) minmax(170px, 1fr) minmax(230px, 1.5fr) minmax(240px, 1.4fr) minmax(110px, 0.65fr);
+  align-items: center;
+  gap: 14px;
+  min-height: 72px;
+  padding: 11px 14px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.edgewatch-reputation-activity-summary::-webkit-details-marker {
+  display: none;
+}
+
+.edgewatch-reputation-activity-time,
+.edgewatch-reputation-address,
+.edgewatch-reputation-activity-context,
+.edgewatch-reputation-activity-scores {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.edgewatch-reputation-activity-time strong,
+.edgewatch-reputation-address strong,
+.edgewatch-reputation-activity-context strong,
+.edgewatch-reputation-activity-scores strong {
+  color: var(--text);
+  font-size: 12px;
+}
+
+.edgewatch-reputation-activity-time small,
+.edgewatch-reputation-address small,
+.edgewatch-reputation-activity-context small,
+.edgewatch-reputation-activity-scores small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.edgewatch-reputation-ip-button {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  color: var(--cyan);
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.edgewatch-reputation-ip-button:hover,
+.edgewatch-reputation-ip-button:focus-visible {
+  color: var(--cyan);
+  text-decoration: underline;
+  outline: none;
+}
+
+.edgewatch-reputation-activity-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.edgewatch-reputation-activity-expanded {
+  display: grid;
+  gap: 14px;
+  padding: 15px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  background: var(--panel-strong);
+}
+
+.edgewatch-reputation-mini-timeline,
+.edgewatch-reputation-processing-timeline {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.edgewatch-reputation-mini-timeline li,
+.edgewatch-reputation-processing-timeline li {
+  display: grid;
+  grid-template-columns: minmax(130px, auto) 1fr;
+  gap: 13px;
+  padding: 10px 12px;
+  border-left: 2px solid color-mix(in srgb, var(--cyan) 35%, var(--line));
+  border-radius: 0 10px 10px 0;
+  background: var(--panel);
+}
+
+.edgewatch-reputation-mini-timeline time,
+.edgewatch-reputation-processing-timeline time {
+  color: var(--cyan);
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.edgewatch-reputation-processing-timeline p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.edgewatch-reputation-empty {
+  padding: 24px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.edgewatch-reputation-health-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.edgewatch-reputation-health-card {
+  margin: 0;
+}
+
+.edgewatch-reputation-health-card > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.edgewatch-reputation-health-card h3,
+.edgewatch-reputation-detail-section h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.edgewatch-reputation-health-card header p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.edgewatch-reputation-storage-panel {
+  margin: 0;
+}
+
+.edgewatch-reputation-diagnostic-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.edgewatch-reputation-detail-section {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+
+.edgewatch-reputation-facet-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.edgewatch-reputation-facet {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 6px 9px;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: 9px;
+  color: var(--muted);
+  background: var(--panel-strong);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.edgewatch-reputation-provider-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.edgewatch-reputation-hidden-editor {
+  display: none !important;
+}
+
+@media (max-width: 1280px) {
+  .edgewatch-reputation-filter-grid,
+  .edgewatch-reputation-diagnostic-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .edgewatch-reputation-activity-summary {
+    grid-template-columns: minmax(100px, 0.7fr) minmax(170px, 1fr) minmax(220px, 1.4fr) minmax(220px, 1.4fr);
+  }
+
+  .edgewatch-reputation-activity-scores {
+    grid-column: 4;
+  }
+}
+
+@media (max-width: 860px) {
+  .edgewatch-reputation-health-grid,
+  .edgewatch-reputation-filter-grid,
+  .edgewatch-reputation-diagnostic-grid,
+  .edgewatch-reputation-provider-facts {
+    grid-template-columns: 1fr;
+  }
+
+  .edgewatch-reputation-activity-summary {
+    grid-template-columns: 1fr;
+    align-items: start;
+  }
+
+  .edgewatch-reputation-activity-scores {
+    grid-column: auto;
+  }
+
+  .edgewatch-reputation-mini-timeline li,
+  .edgewatch-reputation-processing-timeline li {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* EdgeWatch Administration and Intelligent Blocking */
+.edgewatch-ip-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+}
+.edgewatch-ip-action {
+  min-width: 148px;
+  min-height: 40px;
+  padding: 9px 14px;
+}
+.edgewatch-ip-link {
+  max-width: 100%;
+  padding: 4px 0;
+  border: 0;
+  color: var(--cyan);
+  background: transparent;
+  font: inherit;
+  font-weight: 780;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.edgewatch-ip-link:hover { text-decoration: underline; }
+.edgewatch-ip-link:focus-visible,
+.edgewatch-ip-action:focus-visible { outline: 3px solid color-mix(in srgb, var(--cyan) 55%, transparent); outline-offset: 3px; }
+.edgewatch-active-block-layout {
+  display: grid;
+  grid-template-columns: minmax(520px, 1.15fr) minmax(360px, .85fr);
+  gap: 16px;
+  min-height: 440px;
+}
+.edgewatch-active-block-list,
+.edgewatch-active-block-detail {
+  min-width: 0;
+  max-height: min(68vh, 760px);
+  overflow: auto;
+}
+.edgewatch-active-block-detail {
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--line) 72%, transparent);
+  border-radius: 16px;
+  background: var(--panel);
+}
+.edgewatch-block-detail-header { display: grid; gap: 14px; }
+.edgewatch-block-detail-header h3 { margin: 3px 0 8px; overflow-wrap: anywhere; }
+.edgewatch-block-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
+.edgewatch-block-detail-row { display: grid; gap: 3px; min-width: 0; padding: 9px 10px; border-radius: 10px; background: var(--panel-strong); }
+.edgewatch-block-detail-row span { color: var(--muted); font-size: 10px; font-weight: 760; text-transform: uppercase; }
+.edgewatch-block-detail-row strong { overflow-wrap: anywhere; font-size: 12px; }
+.edgewatch-decision-explanation { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.edgewatch-duration-factors { margin: 10px 0 0; padding-left: 20px; color: var(--muted); }
+.edgewatch-intelligent-mode { display: grid; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; }
+.edgewatch-intelligent-mode.shadow { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); }
+.edgewatch-intelligent-mode.enforce { border-color: color-mix(in srgb, var(--red) 45%, var(--line)); }
+.edgewatch-intelligent-config { display: grid; grid-template-columns: repeat(2, minmax(180px, 1fr)); gap: 12px; margin: 16px 0 24px; }
+.edgewatch-toggle-row { display: flex; align-items: center; gap: 9px; padding: 10px; }
+.edgewatch-reputation-live-split {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+  height: min(70vh, 820px);
+}
+.edgewatch-reputation-control-pane { min-height: 0; overflow-y: auto; }
+.edgewatch-reputation-results-pane { min-height: 0; overflow-y: auto; padding-right: 4px; overscroll-behavior: contain; }
+.edgewatch-reputation-control-pane .edgewatch-reputation-filter-grid { grid-template-columns: 1fr; }
+@media (max-width: 1180px) {
+  .edgewatch-reputation-live-split { grid-template-columns: 1fr; height: auto; align-items: start; }
+  .edgewatch-reputation-control-pane { position: static; max-height: none; overflow: visible; }
+  .edgewatch-reputation-control-pane .edgewatch-reputation-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .edgewatch-reputation-results-pane { max-height: min(58vh, 720px); overflow-y: auto; }
+}
+@media (max-width: 980px) {
+  .edgewatch-active-block-layout { grid-template-columns: 1fr; }
+  .edgewatch-active-block-list, .edgewatch-active-block-detail { max-height: none; }
+}
+@media (max-width: 680px) {
+  .edgewatch-ip-actions { flex-wrap: wrap; }
+  .edgewatch-ip-action { flex: 1 1 150px; }
+  .edgewatch-block-detail-grid, .edgewatch-intelligent-config { grid-template-columns: 1fr; }
+  .edgewatch-reputation-control-pane .edgewatch-reputation-filter-grid { grid-template-columns: 1fr; }
+}

@@ -1,0 +1,17 @@
+[Unit]
+Description=EdgeWatch read-only socket attribution socket
+Documentation=file:/opt/edgewatch/current/THREAT_MODEL_0.6.1_R9.md
+
+[Socket]
+ListenStream=/run/edgewatch-attribution.sock
+SocketUser=root
+SocketGroup=edgewatch
+SocketMode=0660
+Accept=yes
+RemoveOnStop=true
+MaxConnections=32
+TriggerLimitIntervalSec=60s
+TriggerLimitBurst=120
+
+[Install]
+WantedBy=sockets.target

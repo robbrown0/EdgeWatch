@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import io
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -120,37 +122,80 @@ token = "specific"
         responses = [
             (200, {"id": 456, "label": "edge", "status": "enabled"}),
             (200, {"inbound_policy": "DROP", "outbound_policy": "ACCEPT", "inbound": [], "outbound": []}),
+            (200, {"data": []}),
+            (200, {"interfaces": []}),
             (200, {"data": [{"id": 999, "label": "other"}]}),
         ]
         with patch("edgewatch.linode._get_json", side_effect=responses):
             result = fetch_linode_firewall(config, "token")
         self.assertFalse(result["ok"])
         self.assertFalse(result["attached"])
+        self.assertEqual(result["attachment_type"], "firewall_devices")
 
-    def test_linode_firewall_attachment_is_verified(self) -> None:
+    def test_linode_firewall_device_attachment_is_verified(self) -> None:
         config = LinodeConfig(enabled=True, linode_id=123, firewall_id=456)
         responses = [
             (200, {"id": 456, "label": "edge", "status": "enabled"}),
             (200, {"inbound_policy": "DROP", "outbound_policy": "ACCEPT", "inbound": [], "outbound": []}),
-            (200, {"data": [{"id": 456, "label": "edge"}]}),
+            (200, {
+                "data": [{
+                    "entity": {
+                        "id": 789,
+                        "type": "linode_interface",
+                        "parent_entity": {"id": 123, "type": "linode"},
+                    }
+                }]
+            }),
         ]
         with patch("edgewatch.linode._get_json", side_effect=responses):
             result = fetch_linode_firewall(config, "token")
         self.assertTrue(result["ok"])
         self.assertTrue(result["attached"])
+        self.assertEqual(result["attachment_type"], "linode_interface")
+        self.assertEqual(result["interface_id"], 789)
+
+    def test_interface_attachment_survives_firewall_device_api_500(self) -> None:
+        config = LinodeConfig(enabled=True, linode_id=123, firewall_id=456)
+        server_error = urllib.error.HTTPError(
+            url="https://api.linode.com/v4/networking/firewalls/456/devices",
+            code=500,
+            msg="Internal Server Error",
+            hdrs={},
+            fp=io.BytesIO(b'{"errors":[{"reason":"Internal server error"}]}'),
+        )
+        responses = [
+            (200, {"id": 456, "label": "edge", "status": "enabled"}),
+            (200, {"inbound_policy": "DROP", "outbound_policy": "ACCEPT", "inbound": [], "outbound": []}),
+            server_error,
+            (200, {
+                "interfaces": [{
+                    "id": 789,
+                    "default_route": {"ipv4": True, "ipv6": True},
+                }]
+            }),
+            (200, {"data": [{"id": 456, "label": "edge", "status": "enabled"}]}),
+        ]
+        with patch("edgewatch.linode._get_json", side_effect=responses) as getter:
+            result = fetch_linode_firewall(config, "token")
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["attached"])
+        self.assertEqual(result["attachment_type"], "linode_interface")
+        self.assertEqual(result["interface_id"], 789)
+        requested_paths = [call.args[0] for call in getter.call_args_list]
+        self.assertNotIn(
+            "/linode/instances/123/firewalls?page_size=500",
+            requested_paths,
+        )
 
     def test_installer_isolates_runtime_secrets(self) -> None:
         script = (Path(__file__).resolve().parents[1] / "scripts" / "install.sh").read_text()
-        self.assertIn('chown root:root "$SECRETS_FILE"', script)
-        self.assertIn('chmod 0600 "$SECRETS_FILE"', script)
-        self.assertIn('runuser -u edgewatch -- test -r "$SECRETS_FILE"', script)
-        self.assertIn("scripts/discover-identity.py", script)
-        self.assertIn("CONFIG_BACKUP=", script)
-        self.assertIn("SITE_BACKUP=", script)
-        self.assertIn("Restoring the pre-install configuration", script)
-        self.assertIn("Restoring the pre-install private site configuration", script)
-        self.assertIn('deploy/site.toml.example', script)
-        self.assertIn('deploy/site.toml', script)
+        self.assertIn('chown root:root "$CONFIG_DIR/secrets.toml"', script)
+        self.assertIn('chmod 0600 "$CONFIG_DIR/secrets.toml"', script)
+        self.assertIn('runuser -u edgewatch -- test ! -r', script)
+        self.assertIn('This full installer is for new servers', script)
+        self.assertIn('Existing EdgeWatch data directory', script)
+        self.assertIn('CREATED_CONFIGS', script)
+        self.assertNotIn('systemctl restart oauth2-proxy', script)
 
     def test_installation_artifacts_preserve_least_privilege(self) -> None:
         root = Path(__file__).resolve().parents[1]
@@ -160,16 +205,11 @@ token = "specific"
         monitor_unit = (root / "deploy" / "edgewatch-monitor-users.service").read_text()
         caddy = (root / "deploy" / "Caddyfile.example").read_text()
 
-        self.assertIn('install -d -o edgewatch -g edgewatch -m 0770 "$CONTROL_DIR"', installer)
-        self.assertIn('edgewatch-monitor-users.service', installer)
-        self.assertIn('MAP_RELATIVE_PATH="edgewatch/static/maps/edgewatch.pmtiles"', installer)
-        self.assertIn('ln "$PREVIOUS_TARGET/$MAP_RELATIVE_PATH"', installer)
-        self.assertIn('cp --reflink=auto', installer)
-        self.assertIn(
-            'systemctl restart edgewatch-agent.service edgewatch-web.service edgewatch-monitor-users.service',
-            installer,
-        )
-        self.assertIn('grep -Fq \"\\\"version\\\":\\\"$VERSION\\\"\"', installer)
+        self.assertIn('install -d -o edgewatch -g edgewatch -m 0770 "$DATA_DIR/control"', installer)
+        for unit in ('edgewatch-monitor-users.service', 'edgewatch-admin.socket', 'edgewatch-admin@.service', 'edgewatch-attribution.socket', 'edgewatch-attribution@.service'):
+            self.assertIn(unit, installer)
+        self.assertIn('scripts/verify-install.py', installer)
+        self.assertIn('check-admin-socket.py', installer)
         self.assertIn('/var/lib/edgewatch/control/edgewatch-control.db', backup)
         self.assertIn('/etc/edgewatch/site.toml', backup)
         self.assertIn('source.backup(destination)', backup)
@@ -212,8 +252,25 @@ allowed_hosts = ["localhost", "127.0.0.1"]
                 api_routes["/api/v1/finding-acknowledgements"],
                 {"POST"},
             )
+            expected_mutations = {
+                "/api/v1/finding-acknowledgements",
+                "/api/v1/admin/config/validate",
+                "/api/v1/admin/config/apply",
+                "/api/v1/admin/secrets/reveal",
+                "/api/v1/admin/notifications/test",
+                "/api/v1/admin/reputation/query",
+                "/api/v1/admin/protection/policy",
+                "/api/v1/admin/protection/block",
+                "/api/v1/admin/protection/allow",
+                "/api/v1/admin/protection/unblock",
+                "/api/v1/admin/protection/exception/remove",
+                "/api/v1/admin/protection/intelligent/config",
+                "/api/v1/admin/connections/device-alias",
+                "/api/v1/admin/connections/device-alias/remove",
+            }
             for path, methods in api_routes.items():
-                if path == "/api/v1/finding-acknowledgements":
+                if path in expected_mutations:
+                    self.assertEqual(methods, {"POST"}, path)
                     continue
                 self.assertTrue(methods.issubset({"GET", "HEAD"}), path)
 

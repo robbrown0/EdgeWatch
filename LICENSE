@@ -1,9 +1,21 @@
-EdgeWatch Proprietary License
+EdgeWatch Proprietary Source-Available License
 
 Copyright (c) 2026 EdgeWatch Project. All rights reserved.
 
-This software and its documentation are proprietary. No permission is granted to copy, modify, publish, distribute, sublicense, sell, or create derivative works from this software except with prior written permission from the copyright owner.
+Permission is granted to download, copy and install an official EdgeWatch
+release and its source code, and to configure and operate it for personal use
+or an organization's internal use. You may make reasonable private backup
+copies. This permission does not transfer ownership of the software.
 
-Third-party components bundled with EdgeWatch remain governed by their respective licenses. See THIRD_PARTY_NOTICES.md.
+Except for the permissions above or separate written permission from the
+copyright owner, no permission is granted to modify, republish, redistribute,
+sublicense, sell, offer as a hosted service to third parties, or create
+derivative works from the software. This is not an open-source license.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT OWNER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+Third-party components retain their own licenses. See THIRD_PARTY_NOTICES.md.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE COPYRIGHT
+OWNER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.

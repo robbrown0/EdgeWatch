@@ -1,8 +1,8 @@
 [Unit]
 Description=EdgeWatch privileged metrics collector
 Documentation=file:/opt/edgewatch/current/README.md
-After=network-online.target systemd-journald.service
-Wants=network-online.target
+After=network-online.target systemd-journald.service edgewatch-attribution.socket
+Wants=network-online.target edgewatch-attribution.socket
 
 [Service]
 Type=simple

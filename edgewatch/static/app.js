@@ -111,8 +111,24 @@ function setStatusBadge(element, text, stateName = "good") {
 function securityFindingBoolean(value) {
   if (value === true) return "Yes";
   if (value === false) return "No";
+  const text = String(value ?? "").trim();
+  if (/^(yes|true|enabled)$/i.test(text)) return "Yes";
+  if (/^(no|false|disabled)$/i.test(text)) return "No";
+  if (/^not restricted$/i.test(text)) return "Not restricted";
+  if (/^unknown$/i.test(text)) return "Unknown";
+  return text;
+}
 
-  return value;
+function securityFindingLabel(value) {
+  const labels = {
+    PasswordAuthentication: "Password authentication",
+    PermitRootLogin: "Permit root login",
+    PubkeyAuthentication: "Public key authentication",
+    MaxAuthTries: "Maximum authentication tries",
+    AllowUsers: "Allowed users",
+    AllowGroups: "Allowed groups",
+  };
+  return labels[value] || String(value || "").replace(/_/g, " ").replace(/^./, (letter) => letter.toUpperCase());
 }
 
 function securityFindingSnapshotTime(snapshot) {
@@ -163,7 +179,7 @@ function securityFindingEvidence(
     }
 
     rows.push([
-      label,
+      securityFindingLabel(label),
       securityFindingBoolean(value),
     ]);
   };
@@ -1048,7 +1064,7 @@ async function setFindingAcknowledged(insight, acknowledged, button = null) {
   }
 
   try {
-    const response = await fetch("/api/v1/finding-acknowledgements", {
+    const response = await edgewatchFetch("/api/v1/finding-acknowledgements", {
       method: "POST",
       cache: "no-store",
       credentials: "same-origin",
@@ -1395,6 +1411,8 @@ function renderPosture(snapshot) {
   const insights = Array.isArray(posture.insights) ? posture.insights : [];
   const score = number(posture.risk_score);
   const color = riskColor(score);
+  $("ops-score").textContent = Number.isFinite(posture.risk_score) ? String(score) : "—";
+  $("ops-score").style.color = Number.isFinite(posture.risk_score) ? color : "";
   $("riskScore").textContent = String(score);
   $("riskLevel").textContent = posture.risk_level || "unknown";
   $("riskRing").style.setProperty("--risk-angle", `${Math.max(3, score * 3.6)}deg`);
@@ -1407,11 +1425,32 @@ function renderPosture(snapshot) {
 
   const list = $("insightList");
   clear(list);
-  if (!insights.length) {
-    list.appendChild(node("div", "empty-state", "No findings or visibility notices."));
+  const protection = snapshot.network?.connections?.protection || {};
+  const receipts = protection.scan_blocks || [];
+  const history = $("scanBlockList");
+  clear(history);
+  $("scanBlockSummary").textContent = protection.available
+    ? `Automatic scan blocks · ${receipts.length} recent actions` : "Automatic scan blocks · status unavailable";
+  for (const record of receipts) {
+    const row = node("article", "scan-block-row");
+    const source = node("div", "scan-block-source");
+    source.append(node("strong", "", record.ip), node("small", "",
+      ({"http-secret-discovery":"Secret discovery","http-exploit-probe":"Exploit reconnaissance",
+       "http-proxy-probing":"Open-proxy probing","http-route-scan":"Distinct route probing",
+       "http-sensitive-sweep":"Sensitive-file sweep"})[record.rule] || record.rule));
+    const action = node("div", "scan-block-action");
+    action.append(node("strong", "", record.extended ? "Block extended" : "Blocked"),
+      node("small", "", new Date(record.time * 1000).toLocaleString()));
+    const status = node("div", "scan-block-status");
+    status.appendChild(node("strong", "", record.active ? "Active" : "No longer active"));
+    if (record.active && record.expires) status.appendChild(node("small", "",
+      "Until " + new Date(record.expires * 1000).toLocaleString()));
+    row.append(source, action, status);
+    history.appendChild(row);
   }
-
-  for (const insight of insights) {
+  const actionable = insights.filter(item => !item.acknowledged && number(item.score) > 0);
+  if (!actionable.length) list.appendChild(node("div", "empty-state", "No findings need action."));
+  for (const insight of actionable) {
     const acknowledged = Boolean(insight.acknowledged);
     const item = node(
       "article",
@@ -1670,9 +1709,15 @@ function openStreamClientsDrawer(snapshot, options = {}) {
     (session) => plexSessionScope(snapshot, session) === "local"
   ).length;
 
+  const scopeTitle = scopeFilter === "remote"
+    ? ["REMOTE PLEX CLIENTS", "Remote stream clients"]
+    : scopeFilter === "local"
+      ? ["LOCAL PLEX CLIENTS", "Local stream clients"]
+      : ["PLEX CLIENTS", "Active stream clients"];
+
   showInsightDrawer({
-    eyebrow: scopeFilter === "remote" ? "REMOTE PLEX CLIENTS" : "PLEX CLIENTS",
-    title: scopeFilter === "remote" ? "Remote stream clients" : "Active stream clients",
+    eyebrow: scopeTitle[0],
+    title: scopeTitle[1],
     subtitle: `${filtered.length} shown · ${remoteCount} remote · ${localCount} local`,
     render(body) {
       if (!filtered.length) {
@@ -1680,66 +1725,32 @@ function openStreamClientsDrawer(snapshot, options = {}) {
         return;
       }
 
-      const list = node("div", "client-list");
-
+      const list = node("div", "session-ledger");
       for (const session of filtered) {
-        const scope = plexSessionScope(snapshot, session);
-        const card = node("article", "client-list-card stream-client-card");
-        const heading = node("div", "client-list-heading");
-        const copy = node("div", "client-list-copy");
-
-        copy.appendChild(node("strong", "", streamClientDisplayName(session)));
-        copy.appendChild(
-          node(
-            "span",
-            "",
-            `${session.user || "Unknown viewer"} · ${session.server || "Plex"}`
-          )
-        );
-        copy.appendChild(
-          node(
-            "small",
-            "",
-            `${session.title || "Untitled media"}${
-              session.subtitle ? ` · ${session.subtitle}` : ""
-            }`
-          )
-        );
-        heading.appendChild(copy);
-        heading.appendChild(
-          node(
-            "span",
-            `client-scope-chip ${scope}`,
-            scope === "local" ? "Local" : scope === "remote" ? "Remote" : "Unknown"
-          )
-        );
-        card.appendChild(heading);
-
-        const details = node("div", "client-list-details");
+        const entry = node("details", "session-entry");
+        const summary = node("summary", "session-summary");
+        const identity = node("span", "session-identity");
+        identity.appendChild(node("strong", "", session.title || streamClientDisplayName(session)));
+        identity.appendChild(node("small", "", [session.user, session.server].filter(Boolean).join(" · ")));
+        const playback = node("span", "session-playback");
+        playback.appendChild(node("strong", "", ewFormatBandwidth(session.bandwidth_kbps)));
+        playback.appendChild(node("small", "", session.state || "Unknown"));
+        summary.append(identity, playback);
+        entry.appendChild(summary);
+        const attributes = node("dl", "session-attributes");
         for (const [label, value] of [
-          ["Playback", session.state || "Unknown"],
-          ["Mode", session.mode || "Unknown"],
-          ["Bitrate", ewFormatBandwidth(session.bandwidth_kbps)],
-          ["Location", streamClientLocation(snapshot, session)],
-          ["Address", ewNormalizeAddress(session.address) || "Unavailable"],
+          ["Client", streamClientDisplayName(session)],
+          ["Media detail", session.subtitle],
+          ["Playback mode", session.mode],
+          ["Network", streamClientLocation(snapshot, session)],
+          ["Address", ewNormalizeAddress(session.address)],
         ]) {
-          const item = node("div");
-          item.appendChild(node("span", "", label));
-          item.appendChild(node("strong", "", value));
-          details.appendChild(item);
+          if (value) attributes.append(node("dt", "", label), node("dd", "", value));
         }
-        card.appendChild(details);
-        list.appendChild(card);
+        entry.appendChild(attributes);
+        list.appendChild(entry);
       }
-
       body.appendChild(list);
-      body.appendChild(
-        node(
-          "div",
-          "metric-detail-note",
-          "Local clients do not traverse the EdgeWatch VPS. Remote clients can also temporarily have no sampled TCP socket while a player consumes buffered media."
-        )
-      );
     },
   });
 }
@@ -1852,7 +1863,7 @@ function openRemoteClientsDrawer(snapshot) {
         makeInsightClickable(
           card,
           `Open details for ${ewConnectionDisplayName(peer)}`,
-          () => openPeerInsight(peer)
+          () => openWorldMapPeer(peer)
         );
         list.appendChild(card);
       }
@@ -1925,7 +1936,27 @@ function renderTraffic(snapshot) {
     )
   );
 
-  if (usingLinode) {
+  const period = /^\d{4}-(0[1-9]|1[0-2])$/.test(network.month)
+    ? new Date(network.month + "-01T00:00:00Z").toLocaleDateString(undefined, {
+        month: "long", year: "numeric", timeZone: "UTC"
+      })
+    : "";
+  $("transferTitle").textContent = period
+    ? "Monthly network transfer · " + period + " (UTC)"
+    : "Monthly network transfer";
+  const racknerdUsage = network.monthly_transfer_source === "racknerd_api";
+  $("transferData").hidden = !racknerdUsage;
+  if (racknerdUsage) {
+    const used = number(network.monthly_transfer_used_bytes);
+    const total = number(network.monthly_transfer_limit_bytes);
+    const gib = bytes => (bytes / 2 ** 30).toLocaleString(undefined, {maximumFractionDigits: 2}) + " GiB";
+    const quantity = bytes => gib(bytes) + " · " + bytes.toLocaleString() + " bytes";
+    $("monthUsage").textContent = gib(used) + " used · " + number(network.monthly_egress_percent).toFixed(2) + "%";
+    $("monthlyLimit").textContent = gib(total) + " RackNerd allowance";
+    $("transferConsumed").textContent = quantity(used);
+    $("transferAllowance").textContent = quantity(total);
+    $("transferRemaining").textContent = quantity(Math.max(0, total - used));
+  } else if (usingLinode) {
     const usedGb = number(
       network.monthly_transfer_used_gb
     );
@@ -1973,6 +2004,22 @@ function renderTraffic(snapshot) {
       )} configured fallback limit`;
   }
 
+  const racknerdAlignment = network.racknerd_ip_alignment;
+  const racknerdIp = $("racknerdIpAlignment");
+  if (racknerdIp) {
+    racknerdIp.hidden = !racknerdAlignment;
+    if (racknerdAlignment) {
+      const { assigned_ips, interface_matches, dns_mismatches, dns_checked } = racknerdAlignment;
+      const checks = [interface_matches ? "VPS interface matches" : "VPS interface differs"];
+      if (dns_checked) {
+        checks.push(dns_mismatches.length
+          ? `DNS differs: ${dns_mismatches.join(", ")}`
+          : `DNS matches (${dns_checked})`);
+      }
+      racknerdIp.textContent = `RackNerd IPs: ${assigned_ips.join(", ")} · ${checks.join(" · ")}`;
+    }
+  }
+
   $("transferFill").style.width =
     `${percent}%`;
 }
@@ -1990,6 +2037,9 @@ function renderServices(snapshot) {
     row.appendChild(node("span", `health-dot${service.active ? "" : " bad"}`));
     card.appendChild(row);
     card.appendChild(node("small", "", service.active ? "Active" : service.state || "Unavailable"));
+    makeInsightClickable(card, "Inspect " + service.name, () =>
+      openCheckDetails(service.name, service.state || "Unavailable", "System service",
+        [["Systemd unit", service.name], ["State", service.state], ["Detail", service.detail]], snapshot));
     grid.appendChild(card);
   }
   const active = services.filter((item) => item.active).length;
@@ -2390,6 +2440,26 @@ function makeInsightClickable(
       activate();
     }
   });
+}
+
+// EdgeWatchAppOwnsWorldMap
+// app.js owns the World Map renderer and map lifecycle. The Viewer Dashboard
+// owns the public connection cards and read-only connection detail experience.
+function openWorldMapPeer(peer) {
+  const viewer = window.EdgeWatchViewerDashboard;
+
+  if (
+    peer?.ip &&
+    typeof viewer?.selectConnectionByIp === "function" &&
+    viewer.selectConnectionByIp(
+      String(peer.ip),
+      { source: "map" }
+    )
+  ) {
+    return;
+  }
+
+  openPeerInsight(peer);
 }
 
 function openPeerInsight(peer) {
@@ -3017,6 +3087,11 @@ function ewRenderOperationalCounters(
   $("streamingClientCount").textContent =
     String(streamCounts.activeRemoteCount + streamCounts.pausedRemoteCount);
 
+  const localStreamingCount = $("localStreamingCount");
+  if (localStreamingCount) {
+    localStreamingCount.textContent = String(streamCounts.localCount);
+  }
+
   $("adminSessionCount").textContent =
     String(count("admin"));
 
@@ -3027,13 +3102,101 @@ function ewRenderOperationalCounters(
     String(count("review"));
 }
 
+function inventoryGroups(snapshot) {
+  const groups = new Map();
+  const flows = snapshot.network?.connections?.internal_peers || [];
+  function group(key, title = key) {
+    if (!groups.has(key)) groups.set(key, { title, address: key, sockets: 0, items: new Set() });
+    return groups.get(key);
+  }
+  for (const peer of snapshot.wireguard || []) {
+    for (const cidr of peer.allowed_ips || []) {
+      const g = group(cidr.split("/")[0], peer.name);
+      g.items.add("WireGuard · " + (peer.online ? "online" : "offline"));
+    }
+  }
+  for (const flow of flows) {
+    const g = group(flow.ip, flow.name || flow.ip);
+    g.sockets += Number(flow.connections || 0);
+    for (const service of flow.services || []) if (service.name) g.items.add(service.name);
+  }
+  function endpoint(item, label) {
+    try {
+      const u = new URL(item.url);
+      group(u.hostname).items.add(label + " · " + item.name + (item.ok === true ? " · healthy" : item.ok === false ? " · check failed" : ""));
+    } catch {}
+  }
+  for (const item of snapshot.plex?.servers || []) endpoint(item, "Plex");
+  for (const item of snapshot.url_checks || []) endpoint(item, "Probe");
+  for (const [host, ip, port] of snapshot.topology?.proxy_routes || []) group(ip).items.add(host + " → :" + port);
+  for (const item of snapshot.topology?.services || []) {
+    const g = [...groups.values()].find(row => row.title === item.peer_name) || group(item.peer_name || "Local services");
+    g.items.add(item.name);
+  }
+  for (const unit of snapshot.security?.services || []) group("Local services").items.add(unit.name + " · " + unit.state);
+  return [...groups.values()];
+}
+
+function inventoryList(snapshot, categorized = false) {
+  const list = node("div", "inventory-list");
+  const inventory = inventoryGroups(snapshot);
+  const tunnels = new Set((snapshot.wireguard || []).flatMap(p => (p.allowed_ips || []).map(a => a.split("/")[0])));
+  const sections = categorized ? [
+    ["media","Media servers", g => [...g.items].some(i => i.startsWith("Plex · "))],
+    ["infra","WireGuard peers", g => tunnels.has(g.address)],
+    ["admin","Local services", g => ["Local services","localhost","::1"].includes(g.address) || g.address.startsWith("127.")],
+    ["web","Application endpoints", g => [...g.items].some(i => i.startsWith("Probe · ") || i.includes(" → :"))],
+    ["other","Other private endpoints", () => true],
+  ] : [["","",()=>true]];
+  const remaining = new Set(inventory);
+  for (const [key,title,match] of sections) {
+    const members = [...remaining].filter(match).sort((a,b)=>b.sockets-a.sockets || a.title.localeCompare(b.title));
+    if (categorized && members.length) {
+      const heading = node("h3","connection-group-title",title);
+      heading.dataset.category=key;
+      heading.appendChild(node("small","",String(members.length)));
+      list.appendChild(heading);
+    }
+    for (const group of members) {
+      remaining.delete(group);
+    const row = node("article", "inventory-row");
+    const header = node("header");
+    header.append(node("strong", "", group.title), node("small", "", group.address === group.title ? "" : group.address));
+    if (group.sockets) header.append(node("span", "", group.sockets + " active sockets"));
+    row.appendChild(header);
+    const items = node("ul");
+    for (const item of group.items) items.appendChild(node("li", "", item));
+    row.appendChild(items);
+    list.appendChild(row);
+    }
+  }
+  return list;
+}
+
 function renderFlows(snapshot) {
   const connections =
     snapshot.network?.connections || {};
 
   const list = $("flowList");
 
-  clear(list);
+  // EdgeWatchViewerDashboardOwnsConnections
+  // The Viewer Dashboard owns the public connection list. The legacy
+  // renderer remains responsible for the Internal connections tab.
+  const viewerOwnsPublicConnections =
+    Boolean(
+      document.querySelector(
+        'script[src*="viewer-dashboard-0.6.1-r1.js"]'
+      )
+    ) &&
+    (
+      document.querySelector(
+        "#flowKindControl button[aria-pressed='true']"
+      )?.dataset.flowKind || "public"
+    ) === "public";
+
+  if (!viewerOwnsPublicConnections) {
+    clear(list);
+  }
 
   renderConnectionMetrics(
     connections
@@ -3049,124 +3212,15 @@ function renderFlows(snapshot) {
     publicPeers
   );
 
+  if (viewerOwnsPublicConnections) {
+    return;
+  }
+
   if (state.flowKind === "internal") {
-    const peers = Array.isArray(
-      connections.internal_peers
-    )
-      ? connections.internal_peers
-      : [];
-
-    $("flowTitle").textContent =
-      "Internal connections";
-
-    $("flowSummary").textContent =
-      `${number(
-        connections.internal_connection_count
-      )} active sockets`;
-    $("flowContext").textContent = "Private LAN and WireGuard connections sampled on the VPS.";
-
-    if (!peers.length) {
-      list.appendChild(
-        node(
-          "div",
-          "empty-state",
-          "No private or WireGuard TCP " +
-          "connections in the current sample."
-        )
-      );
-    }
-
-    for (
-      const peer of peers.slice(0, 20)
-    ) {
-      const card = node(
-        "article",
-        "flow-card internal"
-      );
-
-      const badgeText =
-        peer.name &&
-        peer.name !== peer.ip
-          ? "WG"
-          : "LAN";
-
-      card.appendChild(
-        node(
-          "div",
-          "country-badge internal",
-          badgeText
-        )
-      );
-
-      const copy = node(
-        "div",
-        "flow-copy"
-      );
-
-      copy.appendChild(
-        node(
-          "strong",
-          "",
-          peer.name || peer.ip
-        )
-      );
-
-      const service = (
-        peer.services || []
-      )
-        .map((item) => item.name)
-        .slice(0, 2)
-        .join(" · ");
-
-      const process = (
-        peer.processes || []
-      )
-        .map((item) => item.name)
-        .slice(0, 1)
-        .join("");
-
-      copy.appendChild(
-        node(
-          "small",
-          "",
-          `${peer.ip}` +
-          `${service
-            ? ` · ${service}`
-            : ""}` +
-          `${process
-            ? ` · ${process}`
-            : ""}`
-        )
-      );
-
-      card.appendChild(copy);
-
-      const count = node(
-        "div",
-        "flow-count"
-      );
-
-      count.appendChild(
-        node(
-          "strong",
-          "",
-          "Internal"
-        )
-      );
-
-      count.appendChild(
-        node(
-          "span",
-          "",
-          `${number(
-            peer.connections
-          )} sockets`
-        )
-      );
-
-      card.appendChild(count);
-      list.appendChild(card);
-    }
+    $("flowTitle").textContent = "Internal connections";
+    $("flowSummary").textContent = number(connections.internal_connection_count) + " active sockets";
+    $("flowContext").textContent = "Configured endpoints and observed private peers";
+    list.appendChild(inventoryList(snapshot, true));
   } else {
     const peers = publicPeers;
 
@@ -4632,9 +4686,10 @@ function applyMapLibreWorldState(
 
   $("mapNote").textContent =
     "MapLibre uses the locally hosted PMTiles basemap. " +
-    "Markers stay at the unmodified GeoIP coordinates, " +
-    "shaded areas show the MaxMind accuracy radius, and " +
-    "overlapping clients form a tappable cluster.";
+    "Every connection uses the same cyan dashed route and " +
+    "small fixed endpoint marker. Subtle shaded areas retain " +
+    "the original MaxMind GeoIP accuracy radius, while " +
+    "overlapping clients form a tappable fixed-size cluster.";
 }
 
 function openMapClusterDrawer(peers) {
@@ -4691,7 +4746,7 @@ function openMapClusterDrawer(peers) {
     makeInsightClickable(
       row,
       `Open details for ${peerDisplayName(peer)}`,
-      () => openPeerInsight(peer)
+      () => openWorldMapPeer(peer)
     );
     body.appendChild(row);
   }
@@ -4917,9 +4972,17 @@ function renderWorldMapPreferred(snapshot) {
   const token =
     ++state.mapRenderToken;
 
-  if (!engine.isActive()) {
-    renderWorldMap(snapshot);
-  }
+  /*
+   * Do not paint the SVG fallback while MapLibre is initializing.
+   * Showing both renderers in sequence caused the old view to flash
+   * before the new view and changed the panel height during refresh.
+   */
+  $("connectionMap").classList.add("hidden");
+  $("topologyMap").classList.add("hidden");
+  $("connectionMapLibre")?.classList.remove("hidden");
+  $("mapZoomControls")?.classList.add("hidden");
+  $("mapLegend").classList.remove("hidden");
+  $("mapEmpty").style.display = "none";
 
   void engine
     .render(
@@ -4929,7 +4992,7 @@ function renderWorldMapPreferred(snapshot) {
       },
       {
         onPeer: (peer) =>
-          openPeerInsight(peer),
+          openWorldMapPeer(peer),
 
         onOrigin: () =>
           openWireGuardInsight(snapshot),
@@ -5030,7 +5093,7 @@ function renderWorldMap(snapshot) {
   $("connectionMap").classList.remove("hidden");
   $("topologyMap").classList.add("hidden");
   $("mapLegend").classList.remove("hidden");
-  $("mapNote").textContent = "Small solid dots show the approximate GeoIP location. Nearby interactive markers and labels may be offset and connected back to that location for readability.";
+  $("mapNote").textContent = "Every connection uses one fixed cyan dashed route and a small fixed endpoint marker. MapLibre also retains the original subtle GeoIP accuracy area. Direction and protection details remain available in the connection cards and detail drawer.";
 
   if (!origin && !peers.length) {
     $("mapEmpty").style.display = "grid";
@@ -5197,8 +5260,8 @@ function renderWorldMap(snapshot) {
         : "";
     const path = svgNode("path", {
       d: `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} Q ${midX.toFixed(1)} ${midY.toFixed(1)} ${geoEnd.x.toFixed(1)} ${geoEnd.y.toFixed(1)}`,
-      class: `map-link ${peer.direction || "outbound"}${recentClass}`,
-      "stroke-width": Math.min(4.4, 1.8 + Math.sqrt(number(peer.connections)) * 0.5).toFixed(2),
+      class: `map-link${recentClass}`,
+      "stroke-width": "2",
     });
     links.appendChild(path);
 
@@ -5226,8 +5289,7 @@ function renderWorldMap(snapshot) {
         cy: geoEnd.y.toFixed(1),
         r: 3.8,
         class:
-          `map-geo-anchor ` +
-          `${peer.direction || "outbound"}` +
+          `map-geo-anchor` +
           recentClass,
       }
     );
@@ -5244,16 +5306,16 @@ function renderWorldMap(snapshot) {
     makeInsightClickable(
       geoAnchor,
       `Open details for ${peerDisplayName(peer)}`,
-      () => openPeerInsight(peer)
+      () => openWorldMapPeer(peer)
     );
 
     markers.appendChild(geoAnchor);
 
     const marker = svgNode("circle", {
       cx: end.x.toFixed(1), cy: end.y.toFixed(1),
-      r: Math.min(11, 5 + Math.sqrt(number(peer.connections))),
+      r: 6,
       class:
-        `map-marker ${peer.direction || "outbound"}` +
+        `map-marker` +
         `${recentClass}` +
         `${
           displayOffset > 0.75
@@ -5271,7 +5333,7 @@ function renderWorldMap(snapshot) {
     makeInsightClickable(
       marker,
       `Open details for ${peerDisplayName(peer)}`,
-      () => openPeerInsight(peer)
+      () => openWorldMapPeer(peer)
     );
 
     markers.appendChild(marker);
@@ -5302,7 +5364,7 @@ function renderWorldMap(snapshot) {
         placement.align,
         peer.active === false
           ? "recent"
-          : peer.direction || "outbound",
+          : "active",
         placement.offsetY,
       );
 
@@ -5313,7 +5375,7 @@ function renderWorldMap(snapshot) {
       makeInsightClickable(
         label,
         `Open details for ${peerDisplayName(peer)}`,
-        () => openPeerInsight(peer)
+        () => openWorldMapPeer(peer)
       );
 
     // Label dimensions are excluded from automatic map framing.
@@ -5393,137 +5455,10 @@ function renderTopology(snapshot) {
   $("mapSummary").textContent = `${number(connections.public_connection_count)} public · ${number(connections.internal_connection_count)} internal connections`;
   $("mapNote").textContent = "The topology view uses configured service names and private paths without assigning false geographic locations.";
 
-  const origin = connections.origin || {};
-  const publicIp = origin.ip || (connections.public_interface_ips || [])[0] || "Public IP unavailable";
-  const caddy = findService(snapshot, "caddy");
-  const agent = findService(snapshot, "edgewatch-agent");
-  const wireguardPeers = Array.isArray(snapshot.wireguard) ? snapshot.wireguard : [];
-  const wgOnline = wireguardPeers.filter((peer) => peer.online).length;
-  const internal = Array.isArray(connections.internal_peers) ? connections.internal_peers : [];
-  const topology = snapshot.topology || {};
-  const serviceDefinitions = Array.isArray(topology.services)
-    ? topology.services.slice(0, 4)
-    : [];
+  const inventory = $("topologyInventory");
+  inventory.replaceChildren(inventoryList(snapshot));
+  $("mapNote").textContent = "Routing inventory grouped by destination. Proxy routes show the hostname and upstream port.";
 
-  const exactCheck = (name) => {
-    const needle = String(name || "").trim().toLowerCase();
-    if (!needle) return null;
-    return (snapshot.url_checks || []).find(
-      (check) => String(check.name || "").trim().toLowerCase() === needle
-    ) || null;
-  };
-
-  const entity = (definition) => {
-    const peerName = String(definition.peer_name || "").trim();
-    const peer = peerName ? findPeer(snapshot, peerName) : null;
-    const checks = (Array.isArray(definition.check_names) ? definition.check_names : [])
-      .map(exactCheck)
-      .filter(Boolean);
-    const flow = peerName
-      ? internal.find((item) => String(item.name || "").toLowerCase().includes(peerName.toLowerCase()))
-      : null;
-    const hasPeerRequirement = Boolean(peerName);
-    const peerOk = !hasPeerRequirement || Boolean(peer?.online);
-    const checksOk = !checks.length || checks.every((item) => item.ok);
-    const checksKnown = checks.length > 0;
-    const status = peerOk && checksOk
-      ? "good"
-      : (Boolean(peer?.online) || (checksKnown && checks.some((item) => item.ok)))
-        ? "warn"
-        : "bad";
-    return { definition, peer, checks, flow, status };
-  };
-
-  const services = serviceDefinitions.map(entity);
-  const caddyStatus = caddy?.active ? "good" : "bad";
-  const agentStatus = agent?.active ? "good" : "bad";
-  const wgStatus = wireguardPeers.length && wgOnline === wireguardPeers.length
-    ? "good"
-    : wgOnline
-      ? "warn"
-      : "bad";
-
-  topologyLink(links, 205, 250, 300, 175, `${number(connections.public_connection_count)} active`, caddyStatus);
-  topologyLink(links, 520, 175, 600, 235, `${number(connections.internal_connection_count)} private`, wgStatus);
-  topologyLink(links, 520, 335, 600, 275, `${number(connections.local_connection_count)} loopback`, agentStatus, true);
-
-  topologyNode(nodes, {
-    x: 30, y: 190, width: 175, height: 120, status: "good", eyebrow: "PUBLIC NETWORK",
-    title: "Internet clients",
-    lines: [`${number(connections.public_peer_count)} unique public IPs`, `${number(connections.public_connection_count)} established TCP`],
-    metric: state.flowScope === "recent" ? `${number(connections.recent_public_peer_count)} seen recently` : "Current socket sample",
-  });
-  topologyNode(nodes, {
-    x: 300, y: 95, width: 220, height: 160, status: caddyStatus, eyebrow: "PUBLIC EDGE",
-    title: "Caddy reverse proxy",
-    lines: [publicIp, locationLabel(origin), caddy?.active ? "HTTPS edge healthy" : "Caddy service unavailable"],
-    metric: "Ports 80 and 443",
-  });
-  topologyNode(nodes, {
-    x: 300, y: 285, width: 220, height: 125, status: agentStatus, eyebrow: "OBSERVABILITY",
-    title: "EdgeWatch agent",
-    lines: [snapshot.system?.hostname || "VPS", agent?.active ? "Collector active" : "Collector service unavailable"],
-    metric: `${number(connections.established)} TCP sockets classified`,
-  });
-  topologyNode(nodes, {
-    x: 600, y: 175, width: 130, height: 135, status: wgStatus, eyebrow: "PRIVATE TUNNEL",
-    title: "WireGuard",
-    lines: [`${wgOnline}/${wireguardPeers.length} peers online`, `${topology.wireguard_interface || "Configured interface"} encrypted path`],
-    metric: `${number(connections.internal_connection_count)} internal TCP`,
-  });
-
-  if (!services.length) {
-    topologyNode(nodes, {
-      x: 790, y: 190, width: 180, height: 120, status: "warn", eyebrow: "CONFIGURATION",
-      title: "No service nodes",
-      lines: ["Add topology_services", "to the private site config"],
-      metric: "Base topology remains active",
-    });
-    topologyLink(links, 730, 245, 790, 250, "Configure", "warn", true);
-    return;
-  }
-
-  const nodeHeight = 100;
-  const top = 35;
-  const available = 430;
-  const gap = services.length === 1
-    ? 0
-    : Math.max(18, (available - services.length * nodeHeight) / (services.length - 1));
-
-  services.forEach((service, index) => {
-    const y = services.length === 1
-      ? 190
-      : top + index * (nodeHeight + gap);
-    const firstCheck = service.checks[0] || null;
-    const sourceX = service.definition.path === "edge" ? 520 : 730;
-    const sourceY = service.definition.path === "edge" ? 175 : 245;
-    const count = number(service.flow?.connections);
-    const linkLabel = count > 0
-      ? `${count} TCP`
-      : String(service.definition.link_label || "Configured path");
-
-    topologyLink(links, sourceX, sourceY, 790, y + nodeHeight / 2, linkLabel, service.status);
-    topologyNode(nodes, {
-      x: 790,
-      y,
-      width: 180,
-      height: nodeHeight,
-      status: service.status,
-      eyebrow: service.definition.eyebrow || "SERVICE",
-      title: service.definition.name || "Configured service",
-      lines: [
-        service.peer?.allowed_ips?.[0] || firstCheck?.url || "Configured endpoint",
-        service.peer
-          ? (service.peer.online ? "WireGuard online" : "WireGuard offline")
-          : (firstCheck?.ok ? "Endpoint healthy" : firstCheck ? "Endpoint needs review" : "No live check configured"),
-      ],
-      metric: count > 0
-        ? `${count} active TCP`
-        : firstCheck?.latency_ms
-          ? `${firstCheck.latency_ms} ms check`
-          : "Configuration-driven node",
-    });
-  });
 }
 
 function renderMap(snapshot) {
@@ -5826,25 +5761,25 @@ function renderPlex(snapshot) {
         ),
       ],
       [
-        "Direct play",
+        "Direct Play",
         number(
           plex.direct_play
         ),
       ],
       [
-        "Direct stream",
+        "Direct Stream",
         number(
           plex.direct_stream
         ),
       ],
       [
-        "Transcodes",
+        "Transcode",
         number(
           plex.transcode
         ),
       ],
       [
-        "Estimated bandwidth",
+        "Estimated Bandwidth",
         ewFormatBandwidth(
           plex.bandwidth_kbps
         ),
@@ -6655,9 +6590,26 @@ function openLinodeFirewallDrawer(snapshot) {
         node(
           "div",
           "metric-detail-note",
-          "This is a read-only view of the Linode Cloud Firewall. EdgeWatch does not change cloud firewall rules."
+          "This is a read-only view of the provider Cloud Firewall. EdgeWatch does not change cloud firewall rules."
         )
       );
+    },
+  });
+}
+
+function openCheckDetails(title, status, source, rows, snapshot) {
+  showInsightDrawer({
+    eyebrow: source,
+    title,
+    subtitle: status,
+    render(body) {
+      const list = node("div", "check-evidence");
+      for (const [label, value] of rows) {
+        const row = insightRow(label, value);
+        if (row) list.appendChild(row);
+      }
+      list.appendChild(insightRow("Snapshot time", insightTime(snapshot.generated_epoch) || "Unavailable"));
+      body.appendChild(list);
     },
   });
 }
@@ -6677,7 +6629,6 @@ function renderControls(snapshot) {
   });
   const controls = [
     controlCard("UFW host firewall", security.firewall?.active ? "Active" : "Inactive", Boolean(security.firewall?.active), security.firewall?.detail || "Host policy"),
-    controlCard("Linode Cloud Firewall", !linode.enabled ? "Not enabled" : linode.ok ? "Verified and attached" : "Needs attention", !linode.enabled ? null : Boolean(linode.ok), linode.enabled ? `${linode.status || "unknown"} · attached ${linode.attached ? "yes" : "no"}` : "Optional read-only check"),
     controlCard("SSH passwords", sshd.available ? (sshd.password_authentication === "no" ? "Disabled" : "Enabled") : "Unknown", sshd.available ? sshd.password_authentication === "no" : null, "Effective sshd configuration"),
     controlCard("SSH root login", sshd.available ? String(sshd.permit_root_login || "unknown") : "Unknown", sshd.available ? sshd.permit_root_login === "no" : null, "Direct root access"),
     controlCard("AppArmor", security.apparmor?.active ? "Active" : "Inactive", Boolean(security.apparmor?.active), security.apparmor?.profiles ? `${security.apparmor.profiles} loaded profiles` : "Mandatory access control"),
@@ -6701,68 +6652,40 @@ function renderControls(snapshot) {
     () => openUfwFirewallDrawer(snapshot)
   );
 
-  controls[1].classList.add(
-    "control-card-link"
-  );
-
-  makeInsightClickable(
-    controls[1],
-    "Open Linode Cloud Firewall rules",
-    () => openLinodeFirewallDrawer(snapshot)
-  );
-
+  const enabledText = (value) => value === true ? "Yes" : value === false ? "No" : "Unknown";
+  const sshEvidence = [
+    ["Password authentication", sshd.password_authentication],
+    ["Public key authentication", sshd.pubkey_authentication],
+    ["Root login", sshd.permit_root_login],
+    ["Maximum authentication attempts", sshd.max_auth_tries],
+  ];
+  const evidence = {
+    "SSH passwords": ["Effective SSH configuration", sshEvidence],
+    "SSH root login": ["Effective SSH configuration", sshEvidence],
+    "AppArmor": ["Kernel security", [["Loaded profiles", security.apparmor?.profiles], ["Active", enabledText(security.apparmor?.active)]]],
+    "Automatic updates": ["Package maintenance", [["Timer active", enabledText(security.automatic_updates?.active)], ["Pending updates", security.pending_updates], ["Reboot required", enabledText(security.reboot_required)]]],
+    "Time synchronization": ["System clock", [["Synchronized", enabledText(security.time_sync?.synchronized)], ["Clock status", security.time_sync?.detail]]],
+    "Service journal": ["System journal", [["Observation window", "15 minutes"], ["Warnings observed", security.service_journal?.warning_count]]],
+    "Fail2ban": ["SSH protection", [["Daemon active", enabledText(security.fail2ban?.active)], ["Active jails", security.fail2ban?.jails?.join(", ") || "None reported"]]],
+    "Local GeoIP": ["Local database files", (geoip.files || []).map(file => [file.path.split("/").pop(), file.available ? file.modified_at : "Missing"])],
+    "Push notifications": ["Alert delivery", [["Enabled", enabledText(notifications.enabled)], ["Configured", enabledText(notifications.configured)], ["Minimum severity", notifications.minimum_severity]]],
+    "TLS certificates": ["Monitored HTTPS endpoints", endpoints.filter(item => item.certificate).map(item => [item.name, item.certificate.available && Number.isFinite(item.certificate?.days_remaining) ? item.certificate?.days_remaining + " days remaining" : "Certificate unavailable"])],
+    "Failed systemd units": ["Service manager", [["Failed units", security.failed_units?.join(", ") || "None reported"]]],
+    "Kernel network baseline": ["Effective kernel settings", (security.kernel?.controls || []).map(item => [item.name, item.value + (item.ok ? " · aligned" : " · review")])],
+  };
+  for (const card of controls.slice(1)) {
+    const title = card.querySelector("strong").textContent;
+    const [source, rows] = evidence[title];
+    makeInsightClickable(card, "View " + title, () =>
+      openCheckDetails(title, card.children[1].textContent, source, rows, snapshot));
+  }
+  controls.sort((left, right) => Number(left.classList.contains("good")) - Number(right.classList.contains("good")));
   const grid = $("controlGrid");
   clear(grid);
   controls.forEach((card) => grid.appendChild(card));
   const healthy = controls.filter((card) => card.classList.contains("good")).length;
   setStatusBadge($("protectionSummary"), `${healthy}/${controls.length} healthy`, healthy >= controls.length - 2 ? "good" : healthy >= controls.length / 2 ? "warn" : "bad");
 }
-
-function renderLinode(snapshot) {
-  const firewall = snapshot.linode_firewall || {};
-  const container = $("linodeCard");
-  clear(container);
-  if (!firewall.enabled) {
-    setStatusBadge($("linodeSummary"), "Optional", "warn");
-    container.appendChild(node("div", "empty-state", "Add a read-only Linode API token and firewall ID to verify the cloud edge policy."));
-    return;
-  }
-  setStatusBadge($("linodeSummary"), firewall.ok ? "Verified" : "Needs attention", firewall.ok ? "good" : "bad");
-  const card = node("article", "cloud-card");
-  card.appendChild(node("h3", "", firewall.label || `Firewall ${firewall.id || ""}`));
-  card.appendChild(node("p", "", firewall.status || "Unknown status"));
-  const metrics = node("div", "cloud-metrics");
-  for (const [label, value] of [
-    ["Attached to VPS", firewall.attached ? "Yes" : "No"],
-    ["Inbound policy", firewall.inbound_policy || "unknown"],
-    ["Outbound policy", firewall.outbound_policy || "unknown"],
-    ["Inbound rules", number(firewall.inbound_rule_count)],
-    ["Outbound rules", number(firewall.outbound_rule_count)],
-  ]) {
-    const item = node("div");
-    item.appendChild(node("span", "", label));
-    item.appendChild(node("strong", "", value));
-    metrics.appendChild(item);
-  }
-  card.appendChild(metrics);
-
-  card.classList.add(
-    "cloud-card-link"
-  );
-
-  makeInsightClickable(
-    card,
-    "Open Linode Cloud Firewall rules",
-    () =>
-      openLinodeFirewallDrawer(
-        snapshot
-      )
-  );
-
-  container.appendChild(card);
-}
-
-// EdgeWatch clickable security events
 
 function securityEventText(...values) {
   for (const value of values) {
@@ -7453,7 +7376,32 @@ function renderEvents(snapshot) {
   }
 }
 
+function renderArrify(snapshot) {
+  const list = $("arrifyInstances");
+  const activity = snapshot.network?.connections?.arrify_activity || {};
+  const rows = [["arrify", "Arrify", "Arrify backend"], ["arrify-demo", "Arrify Demo", "Arrify Demo backend"]];
+  clear(list);
+  for (const [key, label, probe] of rows) {
+    const check = snapshot.url_checks?.find(item => item.name === probe);
+    const totals = activity[key];
+    const row = node("article", "arrify-instance");
+    row.appendChild(node("h3", "", label));
+    const metrics = node("dl");
+    const health = !check ? "Unknown" : check.ok ? "Reachable" : "Check failed";
+    const last = totals?.last_request ? new Date(totals.last_request * 1000).toLocaleTimeString() : totals ? "None in window" : "Unavailable";
+    for (const [name, value] of [["Backend", health], ["Response time", check?.latency_ms == null ? "—" : check.latency_ms + " ms"],
+      ["Requests observed", totals?.requests ?? "—"], ["HTTP 5xx", totals?.server_errors ?? "—"], ["Last request", last]]) {
+      const metric = node("div");
+      metric.append(node("dt", "", name), node("dd", "", String(value)));
+      metrics.appendChild(metric);
+    }
+    row.appendChild(metrics);
+    list.appendChild(row);
+  }
+}
+
 function renderSnapshot(snapshot) {
+  renderArrify(snapshot);
   state.snapshot = snapshot;
   state.lastLiveAt = Date.now();
   $("recentScopeButton").textContent = `Last ${number(snapshot.network?.connections?.flow_recent_seconds, 60)}s`;
@@ -7465,9 +7413,9 @@ function renderSnapshot(snapshot) {
   renderPlex(snapshot);
   renderControls(snapshot);
   renderServices(snapshot);
+  renderOperationsConsole(snapshot);
   renderPeers(snapshot);
   renderSecurity(snapshot);
-  renderLinode(snapshot);
   renderAcknowledgedFindings(snapshot);
   renderEvents(snapshot);
   const alerts = snapshot.notifications || {};
@@ -7476,6 +7424,7 @@ function renderSnapshot(snapshot) {
   $("lastUpdated").textContent = `Updated ${generated.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`;
   $("liveLabel").textContent = "Live";
   $("footerStatus").textContent = `Collector current · ${snapshot.display_timezone || "UTC"}`;
+  window.dispatchEvent(new CustomEvent("edgewatch:snapshot", { detail: snapshot }));
 }
 
 function chartSeries(points, key) {
@@ -7503,7 +7452,7 @@ function drawChart() {
   const chartWidth = width - pad * 2;
   const chartHeight = height - pad * 2;
   context.lineWidth = dpr;
-  context.strokeStyle = "rgba(148,163,184,.11)";
+  context.strokeStyle = "rgba(217,196,211,.18)";
   for (let i = 1; i < 4; i += 1) {
     const y = pad + chartHeight * (i / 4);
     context.beginPath(); context.moveTo(pad, y); context.lineTo(width - pad, y); context.stroke();
@@ -7511,21 +7460,57 @@ function drawChart() {
   const path = (values) => {
     context.beginPath();
     values.forEach((value, index) => {
-      const x = pad + chartWidth * (index / Math.max(1, values.length - 1));
+      const x = pad + chartWidth * ((points[index].ts - points[0].ts) / Math.max(1, points[points.length - 1].ts - points[0].ts));
       const y = pad + chartHeight * (1 - value / maxValue);
       if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
     });
   };
   const gradient = context.createLinearGradient(0, pad, 0, height);
-  gradient.addColorStop(0, "rgba(56,189,248,.20)");
-  gradient.addColorStop(1, "rgba(56,189,248,0)");
+  gradient.addColorStop(0, "rgba(255,180,141,.20)");
+  gradient.addColorStop(1, "rgba(255,180,141,0)");
   path(rx); context.lineTo(width - pad, height - pad); context.lineTo(pad, height - pad); context.closePath(); context.fillStyle = gradient; context.fill();
-  path(rx); context.strokeStyle = "#38bdf8"; context.lineWidth = 2 * dpr; context.lineJoin = "round"; context.lineCap = "round"; context.stroke();
-  path(tx); context.strokeStyle = "#818cf8"; context.stroke();
+  path(rx); context.strokeStyle = "#ffb48d"; context.lineWidth = 2 * dpr; context.lineJoin = "round"; context.lineCap = "round"; context.stroke();
+  path(tx); context.strokeStyle = "#60a5fa"; context.stroke();
+}
+
+function edgewatchResponseNeedsSignIn(response) {
+  return response.status === 401
+    || response.type === "opaqueredirect"
+    || (response.redirected && response.url.includes("/oauth2/"));
+}
+
+function edgewatchSignalSessionExpired() {
+  if (window.edgewatchSessionExpired) return;
+  window.edgewatchSessionExpired = true;
+  if (state.eventSource) {
+    state.eventSource.close();
+    state.eventSource = null;
+  }
+  if (typeof window.edgewatchHandleSessionExpired === "function") {
+    window.edgewatchHandleSessionExpired();
+  }
+}
+
+async function edgewatchFetch(url, options = {}) {
+  if (window.edgewatchSessionExpired) {
+    throw new Error("Your EdgeWatch session has expired");
+  }
+  const response = await fetch(url, { ...options, redirect: "manual" });
+  if (edgewatchResponseNeedsSignIn(response)) {
+    edgewatchSignalSessionExpired();
+    throw new Error("Your EdgeWatch session has expired");
+  }
+  return response;
 }
 
 async function fetchJSON(url) {
-  const response = await fetch(url, { cache: "no-store", credentials: "same-origin" });
+  if (window.edgewatchSessionExpired) {
+    throw new Error("Your EdgeWatch session has expired");
+  }
+  const response = await edgewatchFetch(url, {
+    cache: "no-store",
+    credentials: "same-origin",
+  });
   if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
   return response.json();
 }
@@ -7543,8 +7528,14 @@ async function refreshSnapshot(showMessage = false) {
 
 async function refreshHistory() {
   try {
-    const data = await fetchJSON(`/api/v1/history?minutes=${state.historyMinutes}&points=1440`);
+    const minutes = state.historyMinutes;
+    const data = await fetchJSON(`/api/v1/history?minutes=${minutes}&points=1440`);
+    if (state.historyMinutes !== minutes) return;
     state.history = data.points || [];
+    const dateLabel = ts => new Date(ts * 1000).toLocaleString(undefined, {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
+    $("historyCoverage").textContent = state.history.length
+      ? dateLabel(state.history[0].ts) + " – " + dateLabel(state.history[state.history.length - 1].ts)
+      : "No samples in this range";
     window.cancelAnimationFrame(state.chartFrame);
     state.chartFrame = window.requestAnimationFrame(drawChart);
   } catch (error) {
@@ -7676,6 +7667,11 @@ function start() {
   const remoteStreamCard = $("remoteStreamCard");
   remoteStreamCard?.addEventListener("click", () => {
     if (state.snapshot) openStreamClientsDrawer(state.snapshot, { scope: "remote" });
+  });
+
+  const localStreamCard = $("localStreamCard");
+  localStreamCard?.addEventListener("click", () => {
+    if (state.snapshot) openStreamClientsDrawer(state.snapshot, { scope: "local" });
   });
 
   // EdgeWatch clickable findings tile
@@ -8030,19 +8026,7 @@ function openConnectionMetricDrawer(kind) {
     subtitle.textContent =
       `${number(connections.internal_connection_count)} private or WireGuard connections`;
 
-    if (!internalPeers.length) {
-      body.appendChild(
-        node(
-          "div",
-          "metric-detail-note",
-          "No internal peers are active in the current sample."
-        )
-      );
-    }
-
-    for (const peer of internalPeers) {
-      body.appendChild(connectionDetailRow(peer, true));
-    }
+    body.appendChild(inventoryList(snapshot));
   } else if (kind === "loopback") {
     const loopbackCount = number(
       connections.loopback_connection_count,
@@ -8066,7 +8050,7 @@ function openConnectionMetricDrawer(kind) {
       node(
         "div",
         "metric-detail-note",
-        "Loopback connections stay entirely on the VPS, usually between local services using 127.0.0.1 or ::1. They are not Internet traffic and do not consume the Linode transfer quota."
+        "Loopback connections stay entirely on the VPS, usually between local services using 127.0.0.1 or ::1. They are not Internet traffic and do not consume the provider transfer quota."
       )
     );
   }
@@ -8152,6 +8136,8 @@ const edgewatchIdentity = {
   name: "",
   user: "",
   groups: [],
+  role: "",
+  isAdmin: false,
   provider: "Microsoft Entra ID",
   directoryName: "",
   tenantId: "",
@@ -8280,6 +8266,11 @@ function edgewatchMicrosoftLogoutUrl() {
 }
 
 function updateEdgewatchAccountButton() {
+  const protectionButton = document.getElementById("protectionButton");
+  if (protectionButton) {
+    protectionButton.hidden = !(edgewatchIdentity.loaded && edgewatchIdentity.isAdmin && !edgewatchIdentity.error);
+  }
+
   const button =
     document.getElementById(
       "accountButton"
@@ -8338,7 +8329,7 @@ function updateEdgewatchAccountButton() {
 
 async function loadEdgewatchIdentity() {
   try {
-    const response = await fetch(
+    const response = await edgewatchFetch(
       "/oauth2/userinfo",
       {
         credentials: "same-origin",
@@ -8361,7 +8352,7 @@ async function loadEdgewatchIdentity() {
     let metadata = {};
 
     try {
-      const metadataResponse = await fetch(
+      const metadataResponse = await edgewatchFetch(
         "/api/v1/identity",
         {
           credentials: "same-origin",
@@ -8402,6 +8393,12 @@ async function loadEdgewatchIdentity() {
 
     edgewatchIdentity.groups =
       edgewatchIdentityGroups(info);
+
+    edgewatchIdentity.role =
+      edgewatchText(metadata?.role);
+
+    edgewatchIdentity.isAdmin =
+      Boolean(metadata?.is_admin);
 
     edgewatchIdentity.provider =
       edgewatchText(metadata?.provider) ||
@@ -8518,6 +8515,10 @@ function openEdgewatchIdentityDrawer() {
         [
           "Identity provider",
           edgewatchIdentity.provider,
+        ],
+        [
+          "EdgeWatch role",
+          edgewatchIdentity.role || "No accepted role",
         ],
       ];
 
@@ -8952,6 +8953,7 @@ function edgewatchActiveUserCard(user) {
       "small",
       "",
       [
+        user?.role,
         user?.device,
         user?.browser,
         edgewatchLastActive(user),
@@ -8968,8 +8970,9 @@ function edgewatchActiveUserCard(user) {
 }
 
 async function edgewatchMonitorHeartbeat() {
+  if (window.edgewatchSessionExpired) return;
   try {
-    await fetch(
+    await edgewatchFetch(
       "/api/v1/monitor-users/heartbeat",
       {
         method: "POST",
@@ -8999,7 +9002,7 @@ async function loadEdgewatchMonitorUsers(
   list.replaceChildren();
 
   try {
-    const response = await fetch(
+    const response = await edgewatchFetch(
       "/api/v1/monitor-users",
       {
         credentials: "same-origin",
@@ -9084,7 +9087,549 @@ async function loadEdgewatchMonitorUsers(
   }
 }
 
+
+function edgewatchProtectionTime(epoch) {
+  const value = Number(epoch || 0);
+  if (!value) return "Permanent";
+  return new Date(value * 1000).toLocaleString();
+}
+
+function edgewatchProtectionDuration(seconds) {
+  const value = Number(seconds || 0);
+  if (!value) return "Permanent";
+  if (value % 86400 === 0) return `${value / 86400} day${value === 86400 ? "" : "s"}`;
+  if (value % 3600 === 0) return `${value / 3600} hour${value === 3600 ? "" : "s"}`;
+  if (value % 60 === 0) return `${value / 60} minute${value === 60 ? "" : "s"}`;
+  return `${value} seconds`;
+}
+
+function edgewatchProtectionButton(label, className, handler) {
+  const button = node("button", className || "edgewatch-users-refresh", label);
+  button.type = "button";
+  button.addEventListener("click", handler);
+  return button;
+}
+
+function edgewatchProtectionSummaryCard(label, value, note, tone = "") {
+  const card = node("button", `edgewatch-protection-summary-card ${tone}`.trim());
+  card.appendChild(node("span", "", label));
+  card.appendChild(node("strong", "", String(value)));
+  card.appendChild(node("small", "", note));
+  return card;
+}
+
+function edgewatchProtectionTable(headers) {
+  const wrapper = node("div", "edgewatch-protection-table-wrap");
+  const table = node("table", "edgewatch-protection-table");
+  const head = node("thead");
+  const row = node("tr");
+  headers.forEach((label) => row.appendChild(node("th", "", label)));
+  head.appendChild(row);
+  table.appendChild(head);
+  table.appendChild(node("tbody"));
+  wrapper.appendChild(table);
+  return { wrapper, body: table.querySelector("tbody") };
+}
+
+
+function edgewatchIpActionComponent(ip, state, onComplete) {
+  const group = node("div", "edgewatch-ip-actions");
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", `Actions for ${ip}`);
+  const make = (label, actionClass, callback, disabled = false) => {
+    const button = edgewatchProtectionButton(label, actionClass, callback);
+    button.classList.add("edgewatch-ip-action");
+    button.disabled = disabled;
+    return button;
+  };
+  group.appendChild(make(state?.active ? "Blocked" : "Block", "edgewatch-admin-apply", async () => {
+    if (!window.confirm(`Block ${ip}?`)) return;
+    await edgewatchAdminRequest("/api/v1/admin/protection/block", "protection-block", {ip, block_seconds: 86400, reason: "Administrator manual block"});
+    await onComplete();
+  }, Boolean(state?.active)));
+  group.appendChild(make(state?.allow24 ? "Allowed 24 Hours" : "Allow for 24 Hours", "edgewatch-users-refresh", async () => {
+    await edgewatchAdminRequest("/api/v1/admin/protection/allow", "protection-allow", {ip, allow_seconds: 86400, reason: "Administrator temporary allow"});
+    await onComplete();
+  }, Boolean(state?.allow24)));
+  group.appendChild(make(state?.allowIndefinite ? "Allowed Indefinitely" : "Allow Indefinitely", "edgewatch-users-refresh", async () => {
+    if (!window.confirm(`Allow ${ip} indefinitely and suppress automatic reblocking?`)) return;
+    await edgewatchAdminRequest("/api/v1/admin/protection/allow", "protection-allow", {ip, allow_seconds: null, reason: "Administrator indefinite allow"});
+    await onComplete();
+  }, Boolean(state?.allowIndefinite)));
+  return group;
+}
+
+function edgewatchDetailRow(label, value) {
+  const row = node("div", "edgewatch-block-detail-row");
+  row.appendChild(node("span", "", label));
+  row.appendChild(node("strong", "", value === null || value === undefined || value === "" ? "Unknown" : String(value)));
+  return row;
+}
+
+async function edgewatchOpenBlockDetail(host, ip, refresh) {
+  host.replaceChildren(node("div", "edgewatch-admin-status pending", `Loading ${ip}…`));
+  try {
+    const payload = await edgewatchAdminRequest(`/api/v1/admin/protection/blocks/${encodeURIComponent(ip)}/detail`);
+    const item = payload.block || {};
+    host.replaceChildren();
+    const header = node("div", "edgewatch-block-detail-header");
+    const copy = node("div");
+    copy.appendChild(node("small", "eyebrow", "Selected IP"));
+    copy.appendChild(node("h3", "", item.ip || ip));
+    copy.appendChild(node("span", `edgewatch-state-badge ${item.active ? "bad" : "good"}`, item.active ? "Active block" : "Historical block"));
+    header.appendChild(copy);
+    header.appendChild(edgewatchIpActionComponent(item.ip || ip, {
+      active: Boolean(item.active),
+      allow24: Boolean(item.allow_exception?.expires_at),
+      allowIndefinite: Boolean(item.allow_exception && !item.allow_exception.expires_at),
+    }, refresh));
+    host.appendChild(header);
+    const grid = node("div", "edgewatch-block-detail-grid");
+    [
+      ["Address family", item.address_family], ["Block source", item.source], ["Policy", item.rule_id],
+      ["Reason", item.reason], ["Category", item.category], ["Created", edgewatchProtectionTime(item.created_at)],
+      ["Expires", item.expires_at ? edgewatchProtectionTime(item.expires_at) : "Manual permanent block"],
+      ["Remaining", item.remaining_seconds === null ? "Permanent" : `${item.remaining_seconds} seconds`],
+      ["Occurrences", item.occurrence_count], ["Most recent", edgewatchProtectionTime(item.last_seen_at)],
+      ["Reputation score", item.reputation?.score], ["Reputation risk", item.reputation?.reputation_risk],
+      ["Reputation verdict", item.reputation?.verdict], ["Enforcement eligibility", item.reputation?.enforcement_eligible ? "Eligible inbound context" : (item.reputation?.eligibility_reason || "Not eligible")],
+    ].forEach(([label, value]) => grid.appendChild(edgewatchDetailRow(label, value)));
+    host.appendChild(grid);
+    const decision = item.decision;
+    const explanation = node("section", "edgewatch-decision-explanation");
+    explanation.appendChild(node("h4", "", "Intelligent Blocking decision"));
+    if (!decision) explanation.appendChild(node("p", "metric-detail-note", "No Intelligent Blocking decision is associated with this block."));
+    else {
+      explanation.appendChild(node("p", "", decision.human_readable_summary || "Decision explanation unavailable."));
+      explanation.appendChild(edgewatchDetailRow("Mode", decision.enforcement_mode));
+      explanation.appendChild(edgewatchDetailRow("Combined risk", decision.combined_risk));
+      explanation.appendChild(edgewatchDetailRow("Recommended action", decision.recommended_action));
+      explanation.appendChild(edgewatchDetailRow("Actual action", decision.actual_action));
+      explanation.appendChild(edgewatchDetailRow("Recommended duration", decision.recommended_duration));
+      explanation.appendChild(edgewatchDetailRow("Actual duration", decision.actual_duration));
+      const list = node("ul", "edgewatch-duration-factors");
+      (decision.duration_factors || []).forEach((factor) => list.appendChild(node("li", "", factor.explanation || factor.factor)));
+      explanation.appendChild(list);
+    }
+    host.appendChild(explanation);
+  } catch (error) {
+    host.replaceChildren(node("div", "edgewatch-admin-status rolled_back", `Block details unavailable: ${error.message}`));
+  }
+}
+
+async function renderEdgewatchIntelligentBlocking(container) {
+  container.replaceChildren(node("div", "edgewatch-admin-status pending", "Loading Intelligent Blocking…"));
+  try {
+    const [configPayload, decisionsPayload] = await Promise.all([
+      edgewatchAdminRequest("/api/v1/admin/protection/intelligent/config"),
+      edgewatchAdminRequest("/api/v1/admin/protection/intelligent/decisions?limit=50"),
+    ]);
+    const config = configPayload.configuration || {};
+    container.replaceChildren();
+    const warning = node("div", `edgewatch-intelligent-mode ${config.mode || "shadow"}`);
+    warning.appendChild(node("strong", "", `Mode: ${String(config.mode || "shadow").toUpperCase()}`));
+    warning.appendChild(node("span", "", config.mode === "enforce" ? "Eligible reputation evidence may influence temporary automatic blocks." : "Reputation recommendations are recorded without changing enforcement."));
+    container.appendChild(warning);
+    const form = node("div", "edgewatch-intelligent-config");
+    const mode = node("select", "edgewatch-admin-input");
+    [["Disabled","disabled"],["Shadow","shadow"],["Enforce","enforce"]].forEach(([label,value])=>{const option=node("option","",label);option.value=value;option.selected=config.mode===value;mode.appendChild(option);});
+    const kill = node("input"); kill.type="checkbox"; kill.checked=Boolean(config.reputation_kill_switch);
+    const killLabel=node("label","edgewatch-toggle-row"); killLabel.appendChild(kill); killLabel.appendChild(node("span","","Emergency reputation-influence kill switch"));
+    const maxDuration=node("select","edgewatch-admin-input");
+    [["1 hour",3600],["6 hours",21600],["24 hours",86400],["3 days",259200],["7 days",604800],["30 days",2592000]].forEach(([label,value])=>{const option=node("option","",label);option.value=value;option.selected=Number(config.max_auto_block_seconds)===value;maxDuration.appendChild(option);});
+    const save=edgewatchProtectionButton("Save Intelligent Blocking policy","edgewatch-admin-apply",async()=>{
+      if (mode.value === "enforce" && config.mode !== "enforce" && !window.confirm("Enable Enforce mode? Reputation may influence eligible temporary automatic blocks, but can never block without local evidence.")) return;
+      await edgewatchAdminRequest("/api/v1/admin/protection/intelligent/config","protection-intelligent-config-update",{
+        mode:mode.value,reputation_kill_switch:kill.checked,max_reputation_contribution:Number(config.max_reputation_contribution ?? 30),
+        max_auto_block_seconds:Number(maxDuration.value),max_evidence_age_seconds:Number(config.max_evidence_age_seconds ?? 86400),
+        require_corroboration:Boolean(config.require_corroboration ?? true),allow_delayed_extension:Boolean(config.allow_delayed_extension ?? true),
+        allow_30_day_blocks:Number(maxDuration.value)===2592000,
+      });
+      await renderEdgewatchIntelligentBlocking(container);
+    });
+    [["Operating mode",mode],["Maximum automatic duration",maxDuration]].forEach(([label,input])=>{const wrap=node("label","edgewatch-admin-field");wrap.appendChild(node("span","",label));wrap.appendChild(input);form.appendChild(wrap);});
+    form.appendChild(killLabel); form.appendChild(save); container.appendChild(form);
+    container.appendChild(node("h3", "", "Recent Intelligent Decisions"));
+    const decisions = Array.isArray(decisionsPayload.items) ? decisionsPayload.items : [];
+    if (!decisions.length) container.appendChild(node("div","metric-detail-note","No Intelligent Blocking decisions have been recorded yet."));
+    else {
+      const table=edgewatchProtectionTable(["Time","IP","Service","Local risk","Reputation risk","Combined risk","Recommended","Actual","Duration","Mode"]);
+      decisions.forEach((item)=>{const tr=node("tr");[edgewatchProtectionTime(item.evaluated_at),item.source_ip,item.service_id,item.local_risk,item.reputation_risk ?? "Unknown",item.combined_risk,item.recommended_action,item.actual_action,item.actual_duration ?? "None",item.enforcement_mode].forEach((value)=>tr.appendChild(node("td","",String(value))));table.body.appendChild(tr);});
+      container.appendChild(table.wrapper);
+    }
+  } catch (error) {
+    container.replaceChildren(node("div", "edgewatch-admin-status rolled_back", `Intelligent Blocking unavailable: ${error.message}`));
+  }
+}
+
+async function renderEdgewatchProtectionCenter(container) {
+  container.replaceChildren(node("div", "edgewatch-admin-status pending", "Loading protection state…"));
+  try {
+    const payload = await edgewatchAdminRequest("/api/v1/admin/protection");
+    const policies = Array.isArray(payload.policies) ? payload.policies : [];
+    const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
+    const exceptions = Array.isArray(payload.exceptions) ? payload.exceptions : [];
+    const audit = Array.isArray(payload.audit) ? payload.audit : [];
+    const active = blocks.filter((item) => item.active);
+    const failures = audit.filter((item) => item.event_type === "enforcement_failed");
+    container.replaceChildren();
+
+    const summary = node("div", "edgewatch-protection-summary-grid");
+    summary.appendChild(edgewatchProtectionSummaryCard("Active blocks", active.length, "Currently enforced", active.length ? "bad" : "good"));
+    summary.appendChild(edgewatchProtectionSummaryCard("Historical blocks", blocks.length - active.length, "Expired or removed"));
+    summary.appendChild(edgewatchProtectionSummaryCard("Allow exceptions", exceptions.length, "Temporary or permanent", exceptions.length ? "warn" : ""));
+    summary.appendChild(edgewatchProtectionSummaryCard("Enforcement failures", failures.length, "Newest 500 audit records", failures.length ? "bad" : "good"));
+    container.appendChild(summary);
+
+    const tabs = node("div", "edgewatch-protection-tabs");
+    const panels = node("div", "edgewatch-protection-panels");
+    const names = ["Overview", "Policies", "Intelligent Blocking", "Active blocks", "Block history", "Allow list", "Audit log"];
+    const panelMap = new Map();
+    names.forEach((name, index) => {
+      const button = node("button", index === 0 ? "active" : "", name);
+      button.type = "button";
+      const panel = node("section", `edgewatch-protection-panel${index === 0 ? " active" : ""}`);
+      panelMap.set(name, panel);
+      button.addEventListener("click", () => {
+        tabs.querySelectorAll("button").forEach((item) => item.classList.remove("active"));
+        panels.querySelectorAll(".edgewatch-protection-panel").forEach((item) => item.classList.remove("active"));
+        button.classList.add("active");
+        panel.classList.add("active");
+      });
+      tabs.appendChild(button);
+      panels.appendChild(panel);
+    });
+    container.appendChild(tabs);
+    container.appendChild(panels);
+
+    const destinations = ["Active blocks", "Block history", "Allow list", "Enforcement failures"];
+    const failurePanel = node("section", "edgewatch-protection-panel");
+    panels.appendChild(failurePanel);
+    failurePanel.appendChild(node("h3", "", "Enforcement failures"));
+    if (!failures.length) failurePanel.appendChild(node("p", "", "No failures in the latest 500 audit records."));
+    for (const failure of failures) {
+      failurePanel.appendChild(node("p", "", [edgewatchProtectionTime(failure.ts), failure.ip, failure.detail].filter(Boolean).join(" · ")));
+    }
+    Array.from(summary.children).forEach((card, index) => {
+      card.type = "button";
+      card.addEventListener("click", () => {
+        const name = destinations[index];
+        const target = panelMap.get(name) || failurePanel;
+        if (target === failurePanel) {
+          tabs.querySelectorAll(".active").forEach(item => item.classList.remove("active"));
+          panels.querySelectorAll(".active").forEach(item => item.classList.remove("active"));
+          target.classList.add("active");
+        } else {
+          tabs.children[names.indexOf(name)].click();
+        }
+        target.scrollIntoView({block:"start"});
+      });
+    });
+
+    const overview = panelMap.get("Overview");
+    overview.appendChild(node("div", "metric-detail-note", "Automatic actions are policy driven. Manual actions are recorded with the authenticated administrator as the actor."));
+    const manual = node("div", "edgewatch-protection-manual");
+    const ip = node("input", "edgewatch-admin-input"); ip.placeholder = "Public IPv4 or IPv6 address"; ip.setAttribute("aria-label", "IP address to block");
+    const duration = node("select", "edgewatch-admin-input");
+    [["1 hour",3600],["24 hours",86400],["7 days",604800],["30 days",2592000],["Permanent",""]].forEach(([label,value]) => { const option=node("option","",label); option.value=String(value); duration.appendChild(option); });
+    const reason = node("input", "edgewatch-admin-input"); reason.placeholder = "Reason for manual block"; reason.value = "Administrator manual block";
+    const status = node("div", "edgewatch-admin-status", "No pending protection action.");
+    const blockButton = edgewatchProtectionButton("Block IP", "edgewatch-admin-apply", async () => {
+      const address = edgewatchText(ip.value);
+      if (!address) { status.textContent = "Enter a public IP address."; return; }
+      if (!window.confirm(`Block ${address}?`)) return;
+      blockButton.disabled = true;
+      try {
+        await edgewatchAdminRequest("/api/v1/admin/protection/block", "protection-block", { ip: address, block_seconds: duration.value ? Number(duration.value) : null, reason: edgewatchText(reason.value) || "Administrator manual block" });
+        status.textContent = `${address} was blocked.`; status.className = "edgewatch-admin-status applied";
+        await renderEdgewatchProtectionCenter(container);
+      } catch (error) { status.textContent = `Block failed: ${error.message}`; status.className = "edgewatch-admin-status rolled_back"; }
+      finally { blockButton.disabled = false; }
+    });
+    const actionGroup = node("div", "edgewatch-protection-manual-actions");
+    actionGroup.appendChild(blockButton);
+    const allow24Button = edgewatchProtectionButton("Allow for 24 Hours", "edgewatch-users-refresh", async () => {
+      const address=edgewatchText(ip.value); if(!address){status.textContent="Enter a public IP address.";return;}
+      await edgewatchAdminRequest("/api/v1/admin/protection/allow","protection-allow",{ip:address,allow_seconds:86400,reason:edgewatchText(reason.value)||"Administrator temporary allow"});
+      await renderEdgewatchProtectionCenter(container);
+    });
+    const allowForeverButton = edgewatchProtectionButton("Allow Indefinitely", "edgewatch-users-refresh", async () => {
+      const address=edgewatchText(ip.value); if(!address){status.textContent="Enter a public IP address.";return;}
+      if(!window.confirm(`Allow ${address} indefinitely and suppress automatic blocking?`)) return;
+      await edgewatchAdminRequest("/api/v1/admin/protection/allow","protection-allow",{ip:address,allow_seconds:null,reason:edgewatchText(reason.value)||"Administrator indefinite allow"});
+      await renderEdgewatchProtectionCenter(container);
+    });
+    actionGroup.appendChild(allow24Button); actionGroup.appendChild(allowForeverButton);
+    manual.appendChild(ip); manual.appendChild(duration); manual.appendChild(reason); manual.appendChild(actionGroup);
+    overview.appendChild(manual); overview.appendChild(status);
+
+    const policyPanel = panelMap.get("Policies");
+    policies.forEach((policy) => {
+      const card = node("div", "edgewatch-protection-policy");
+      const title = node("div", "edgewatch-protection-policy-title");
+      const enabled = node("input"); enabled.type = "checkbox"; enabled.checked = Boolean(policy.enabled);
+      title.appendChild(enabled); title.appendChild(node("strong", "", policy.name || policy.rule_id)); title.appendChild(node("code", "", policy.rule_id));
+      card.appendChild(title);
+      const fields = node("div", "edgewatch-protection-policy-fields");
+      const threshold = node("input", "edgewatch-admin-input"); threshold.type="number"; threshold.min="1"; threshold.max="1000"; threshold.value=String(policy.threshold || 1);
+      const windowSeconds = node("input", "edgewatch-admin-input"); windowSeconds.type="number"; windowSeconds.min="60"; windowSeconds.max="86400"; windowSeconds.value=String(policy.window_seconds || 300);
+      const blockSeconds = node("input", "edgewatch-admin-input"); blockSeconds.type="number"; blockSeconds.min="60"; blockSeconds.max="31536000"; blockSeconds.value=String(policy.block_seconds || 86400);
+      [["Attempts",threshold],["Window seconds",windowSeconds],["Block seconds",blockSeconds]].forEach(([label,input]) => { const wrap=node("label","edgewatch-admin-field"); wrap.appendChild(node("span","",label)); wrap.appendChild(input); fields.appendChild(wrap); });
+      const save = edgewatchProtectionButton("Save policy", "edgewatch-users-refresh", async () => {
+        save.disabled = true;
+        try { await edgewatchAdminRequest("/api/v1/admin/protection/policy", "protection-policy", { rule_id: policy.rule_id, enabled: enabled.checked, threshold: Number(threshold.value), window_seconds: Number(windowSeconds.value), block_seconds: Number(blockSeconds.value) }); save.textContent="Saved"; window.setTimeout(()=>{save.textContent="Save policy";},1200); }
+        catch (error) { window.alert(`Policy update failed: ${error.message}`); }
+        finally { save.disabled=false; }
+      });
+      fields.appendChild(save); card.appendChild(fields); policyPanel.appendChild(card);
+    });
+
+    await renderEdgewatchIntelligentBlocking(panelMap.get("Intelligent Blocking"));
+
+    function appendBlocks(panel, rows, includeActive) {
+      if (!rows.length) { panel.appendChild(node("div", "metric-detail-note", includeActive ? "No IP addresses are currently blocked." : "No historical blocks have been recorded.")); return; }
+      const layout=node("div","edgewatch-active-block-layout");
+      const list=node("div","edgewatch-active-block-list");
+      const detail=node("div","edgewatch-active-block-detail");
+      detail.appendChild(node("div","metric-detail-note","Select an IP address to view its evidence, decision explanation, audit history, and actions."));
+      const table = edgewatchProtectionTable(["IP", "State", "Category", "Origin", "First seen", "Last seen", "Occurrences", "Expires"]);
+      rows.forEach((item) => {
+        const tr=node("tr");
+        const ipCell=node("td","edgewatch-protection-ip");
+        const link=node("button","edgewatch-ip-link",item.ip); link.type="button"; link.setAttribute("aria-label",`View details for ${item.ip}`);
+        link.addEventListener("click",()=>edgewatchOpenBlockDetail(detail,item.ip,async()=>renderEdgewatchProtectionCenter(container)));
+        ipCell.appendChild(link); tr.appendChild(ipCell);
+        tr.appendChild(node("td","",item.active ? "Active" : (item.expires_at ? "Expired or removed" : "Removed")));
+        tr.appendChild(node("td","",item.category || item.rule_id)); tr.appendChild(node("td","",item.source || "unknown"));
+        tr.appendChild(node("td","",edgewatchProtectionTime(item.created_at))); tr.appendChild(node("td","",edgewatchProtectionTime(item.last_seen_at)));
+        tr.appendChild(node("td","",String(item.occurrence_count || 0))); tr.appendChild(node("td","",item.expires_at ? edgewatchProtectionTime(item.expires_at) : "Permanent"));
+        table.body.appendChild(tr);
+      });
+      list.appendChild(table.wrapper); layout.appendChild(list); layout.appendChild(detail); panel.appendChild(layout);
+    }
+    appendBlocks(panelMap.get("Active blocks"), active, true);
+    appendBlocks(panelMap.get("Block history"), blocks.filter((item)=>!item.active), false);
+
+    const allowPanel=panelMap.get("Allow list");
+    if (!exceptions.length) allowPanel.appendChild(node("div","metric-detail-note","No allow exceptions are configured."));
+    else {
+      const table=edgewatchProtectionTable(["IP","Created","Expires","Actor","Reason","Action"]);
+      exceptions.forEach((item)=>{ const tr=node("tr"); [item.ip,edgewatchProtectionTime(item.created_at),item.expires_at?edgewatchProtectionTime(item.expires_at):"Indefinite",item.actor,item.reason].forEach((value)=>tr.appendChild(node("td","",String(value||"")))); const action=node("td"); action.appendChild(edgewatchProtectionButton("Remove exception","edgewatch-users-refresh",async()=>{if(!window.confirm(`Remove the allow exception for ${item.ip}?`))return; await edgewatchAdminRequest("/api/v1/admin/protection/exception/remove","protection-exception-remove",{ip:item.ip,reason:"Administrator removed allow exception"}); await renderEdgewatchProtectionCenter(container);})); tr.appendChild(action); table.body.appendChild(tr); });
+      allowPanel.appendChild(table.wrapper);
+    }
+
+    const auditPanel=panelMap.get("Audit log");
+    if (!audit.length) auditPanel.appendChild(node("div","metric-detail-note","No protection audit events have been recorded."));
+    else {
+      const table=edgewatchProtectionTable(["Time","Event","IP","Policy","Actor","Detail"]);
+      audit.forEach((item)=>{ const tr=node("tr"); [edgewatchProtectionTime(item.ts),String(item.event_type||"").replaceAll("_"," "),item.ip,item.rule_id,item.actor,item.detail].forEach((value)=>tr.appendChild(node("td","",String(value||"")))); table.body.appendChild(tr); });
+      auditPanel.appendChild(table.wrapper);
+    }
+  } catch (error) {
+    container.replaceChildren(node("div", "edgewatch-admin-status rolled_back", `Protection Center unavailable: ${error.message}`));
+  }
+}
+
+function edgewatchAdminField(label, id, type = "password", note = "Leave blank to keep the current value.") {
+  const wrapper = node("label", "edgewatch-admin-field");
+  wrapper.appendChild(node("span", "", label));
+  const input = node("input", "edgewatch-admin-input");
+  input.id = id;
+  input.type = type;
+  input.autocomplete = "new-password";
+  input.spellcheck = false;
+  wrapper.appendChild(input);
+  wrapper.appendChild(node("small", "", note));
+  return wrapper;
+}
+
+function edgewatchSecretState(label, configured, detail = "") {
+  const row = node("div", "edgewatch-secret-state");
+  const copy = node("div");
+  copy.appendChild(node("strong", "", label));
+  if (detail) copy.appendChild(node("small", "", detail));
+  row.appendChild(copy);
+  row.appendChild(node("span", configured ? "configured" : "missing", configured ? "Configured" : "Not configured"));
+  return row;
+}
+
+async function edgewatchAdminRequest(path, action, payload = null) {
+  if (window.edgewatchSessionExpired) {
+    throw new Error("Your EdgeWatch session has expired");
+  }
+  const options = {
+    method: payload ? "POST" : "GET",
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "manual",
+    headers: { Accept: "application/json" },
+  };
+  if (payload) {
+    options.headers["Content-Type"] = "application/json";
+    options.headers["X-EdgeWatch-Action"] = action;
+    options.body = JSON.stringify(payload);
+  }
+  const response = await edgewatchFetch(path, options);
+  let data = {};
+  try { data = await response.json(); } catch (_error) { data = {}; }
+  if (!response.ok) throw new Error(data.detail || `${response.status} ${response.statusText}`);
+  return data;
+}
+
+function edgewatchAdminPayload() {
+  const updates = {};
+  for (const [key, id] of [
+    ["plex_token", "adminPlexToken"],
+    ["ntfy_url", "adminNtfyUrl"],
+    ["ntfy_token", "adminNtfyToken"],
+    ["linode_api_token", "adminLinodeToken"],
+  ]) {
+    const value = edgewatchText($(id)?.value);
+    if (value) updates[key] = value;
+  }
+  const clear = [];
+  document.querySelectorAll("[data-admin-clear]:checked").forEach((item) => clear.push(item.dataset.adminClear));
+  return {
+    site_toml: document.getElementById("adminSiteToml")?.value || "",
+    secret_updates: updates,
+    clear_secrets: clear,
+  };
+}
+
+async function edgewatchPollAdminTransaction(transactionId, status) {
+  const deadline = Date.now() + 90000;
+  while (Date.now() < deadline) {
+    try {
+      const result = await edgewatchAdminRequest(`/api/v1/admin/transactions/${transactionId}`);
+      status.textContent = result.message || result.state;
+      status.className = `edgewatch-admin-status ${result.state || "pending"}`;
+      if (["applied", "rolled_back"].includes(result.state)) return result;
+    } catch (error) {
+      if (window.edgewatchSessionExpired) throw error;
+      status.textContent = "EdgeWatch is restarting. Waiting for the admin console to return…";
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 1500));
+  }
+  status.textContent = "Validation is still pending. Reopen Administration to check the current state.";
+  return null;
+}
+
+async function renderEdgewatchAdminConsole(container) {
+  container.replaceChildren(node("div", "edgewatch-admin-status pending", "Loading protected configuration…"));
+  try {
+    const payload = await edgewatchAdminRequest("/api/v1/admin/config");
+    container.replaceChildren();
+    const pathNote = node("div", "metric-detail-note", `Private overlay: ${payload.site_path} · Secrets: ${payload.secrets_path}`);
+    container.appendChild(pathNote);
+
+    container.appendChild(node(
+      "div",
+      "metric-detail-note",
+      "Existing values are never shown. Leave replacement fields blank to keep the current value."
+    ));
+
+    const secrets = node("div", "edgewatch-secret-grid");
+    const status = payload.secret_status || {};
+    secrets.appendChild(edgewatchSecretState("Plex token", status.plex_token, `${Number(status.plex_token_overrides || 0)} per-server override${Number(status.plex_token_overrides || 0) === 1 ? "" : "s"}`));
+    secrets.appendChild(edgewatchSecretState("ntfy destination", status.ntfy_url));
+    secrets.appendChild(edgewatchSecretState("ntfy token", status.ntfy_token));
+    container.appendChild(secrets);
+
+    container.appendChild(insightSection("Private site configuration"));
+    const editor = node("textarea", "edgewatch-admin-editor");
+    editor.id = "adminSiteToml";
+    editor.value = payload.site_toml || "";
+    editor.spellcheck = false;
+    editor.setAttribute("aria-label", "Private EdgeWatch site TOML configuration");
+    container.appendChild(editor);
+    container.appendChild(node("div", "metric-detail-note", "This editor accepts only the supported private overlay sections. Secret-like keys and application path changes are rejected."));
+
+    container.appendChild(insightSection("Replace credentials"));
+    const fields = node("div", "edgewatch-admin-fields");
+    fields.appendChild(edgewatchAdminField("Plex token", "adminPlexToken"));
+    fields.appendChild(edgewatchAdminField("ntfy URL", "adminNtfyUrl", "url"));
+    fields.appendChild(edgewatchAdminField("ntfy token", "adminNtfyToken"));
+    container.appendChild(fields);
+
+    const clears = node("div", "edgewatch-admin-clears");
+    for (const [key, label] of [["plex_token", "Clear Plex token"], ["ntfy_url", "Clear ntfy URL"], ["ntfy_token", "Clear ntfy token"]]) {
+      const row = node("label");
+      const checkbox = node("input");
+      checkbox.type = "checkbox";
+      checkbox.dataset.adminClear = key;
+      row.appendChild(checkbox);
+      row.appendChild(node("span", "", label));
+      clears.appendChild(row);
+    }
+    container.appendChild(clears);
+
+    const adminStatus = node("div", "edgewatch-admin-status", "No pending changes.");
+    container.appendChild(adminStatus);
+    const actions = node("div", "edgewatch-admin-actions");
+    const validate = node("button", "edgewatch-users-refresh", "Validate changes");
+    const apply = node("button", "edgewatch-admin-apply", "Save and apply");
+    validate.type = apply.type = "button";
+    validate.addEventListener("click", async () => {
+      validate.disabled = true;
+      adminStatus.textContent = "Validating…";
+      try {
+        const result = await edgewatchAdminRequest("/api/v1/admin/config/validate", "admin-config-validate", edgewatchAdminPayload());
+        const details = result.validation || {};
+        adminStatus.textContent = `Valid configuration · ${Number(details.plex_servers || 0)} Plex servers · ${Number(details.url_checks || 0)} URL checks · ${Number(details.topology_services || 0)} topology services`;
+        adminStatus.className = "edgewatch-admin-status applied";
+      } catch (error) {
+        adminStatus.textContent = `Validation failed: ${error.message}`;
+        adminStatus.className = "edgewatch-admin-status rolled_back";
+      } finally { validate.disabled = false; }
+    });
+    apply.addEventListener("click", async () => {
+      if (!window.confirm("Save this configuration and restart EdgeWatch services? Automatic rollback will run if health validation fails.")) return;
+      apply.disabled = validate.disabled = true;
+      adminStatus.textContent = "Saving configuration…";
+      try {
+        const result = await edgewatchAdminRequest("/api/v1/admin/config/apply", "admin-config-apply", edgewatchAdminPayload());
+        adminStatus.textContent = result.message || "Configuration saved.";
+        await edgewatchPollAdminTransaction(result.transaction_id, adminStatus);
+      } catch (error) {
+        adminStatus.textContent = `Apply failed: ${error.message}`;
+        adminStatus.className = "edgewatch-admin-status rolled_back";
+      } finally { apply.disabled = validate.disabled = false; }
+    });
+    actions.appendChild(validate);
+    actions.appendChild(apply);
+    container.appendChild(actions);
+
+  } catch (error) {
+    container.replaceChildren(node("div", "edgewatch-admin-status rolled_back", `Admin console unavailable: ${error.message}`));
+  }
+}
+
+function openEdgewatchProtectionDrawer() {
+  if (typeof window.edgewatchOpenProtectionWorkspaceR11 === "function") {
+    window.edgewatchOpenProtectionWorkspaceR11();
+    return;
+  }
+  if (!edgewatchIdentity.isAdmin) {
+    return;
+  }
+  showInsightDrawer({
+    eyebrow: "EDGEWATCH ADMINISTRATION",
+    title: "Protection Center",
+    subtitle: "Policies, blocks, allow exceptions, and audit history",
+    render(body) {
+      body.appendChild(node("div", "metric-detail-note", "High-confidence attack controls and nftables enforcement are available only to EdgeWatch.Admin."));
+      const protectionCenter = node("div", "edgewatch-protection-center");
+      body.appendChild(protectionCenter);
+      renderEdgewatchProtectionCenter(protectionCenter);
+    },
+  });
+}
+
 function openEdgewatchSettingsDrawer() {
+  if (typeof window.edgewatchOpenSettingsDrawerR11 === "function") {
+    window.edgewatchOpenSettingsDrawerR11();
+    return;
+  }
   showInsightDrawer({
     eyebrow: "EDGEWATCH SETTINGS",
     title: "Monitor preferences",
@@ -9154,6 +9699,20 @@ function openEdgewatchSettingsDrawer() {
           )
         )
       );
+
+      if (edgewatchIdentity.isAdmin) {
+        body.appendChild(
+          insightSection(
+            "Administration"
+          )
+        );
+        const adminConsole = node(
+          "div",
+          "edgewatch-admin-console"
+        );
+        body.appendChild(adminConsole);
+        renderEdgewatchAdminConsole(adminConsole);
+      }
 
       body.appendChild(
         insightSection(
@@ -9256,6 +9815,10 @@ function initializeEdgewatchSettings() {
     document.getElementById(
       "settingsButton"
     );
+  const protectionButton =
+    document.getElementById(
+      "protectionButton"
+    );
 
   loadEdgewatchUiSettings();
   applyEdgewatchUiSettings();
@@ -9264,6 +9827,12 @@ function initializeEdgewatchSettings() {
     button.addEventListener(
       "click",
       openEdgewatchSettingsDrawer
+    );
+  }
+  if (protectionButton) {
+    protectionButton.addEventListener(
+      "click",
+      openEdgewatchProtectionDrawer
     );
   }
 
@@ -9295,4 +9864,76 @@ if (document.readyState === "loading") {
   );
 } else {
   initializeEdgewatchSettings();
+}
+
+function renderPlaybackTable(body, rows, bandwidthColumn = -1, formatRate = ewFormatBandwidth) {
+  const table = body.closest("table");
+  const headers = Array.from(table.tHead.rows[0].cells);
+  if (!table.playbackSort) {
+    const collator = new Intl.Collator(undefined, {numeric:true, sensitivity:"base"});
+    const sort = {column:-1, direction:1, rows:[]};
+    sort.draw = () => {
+      const sorted = sort.rows.slice();
+      if (sort.column >= 0) sorted.sort((a, b) => {
+        const x = a[sort.column], y = b[sort.column];
+        if (x == null || y == null) return Number(x == null) - Number(y == null);
+        return sort.direction * (sort.column === bandwidthColumn ? Number(x)-Number(y) : collator.compare(x,y));
+      });
+      body.replaceChildren(...sorted.map(values => {
+        const row = document.createElement("tr");
+        values.forEach((value, index) => {
+          const cell = row.insertCell();
+          cell.textContent = value == null || value === "" ? "—" : index === bandwidthColumn ? formatRate(value) : value;
+        });
+        return row;
+      }));
+    };
+    headers.forEach((header, column) => header.querySelector("button")?.addEventListener("click", () => {
+      sort.direction = sort.column === column ? -sort.direction : column === bandwidthColumn ? -1 : 1;
+      sort.column = column;
+      headers.forEach(h => h.removeAttribute("aria-sort"));
+      header.setAttribute("aria-sort", sort.direction === 1 ? "ascending" : "descending");
+      sort.draw();
+    }));
+    table.playbackSort = sort;
+  }
+  table.playbackSort.rows = rows;
+  table.playbackSort.draw();
+}
+
+function renderOperationsConsole(snapshot) {
+  const consoleView = document.getElementById("ops-console");
+  if (!consoleView) return;
+  const checks = snapshot.url_checks || [];
+  const services = snapshot.plex?.servers || [];
+  const sessions = snapshot.plex?.sessions || [];
+  const open = (snapshot.posture?.insights || []).filter(item => !item.acknowledged && number(item.score) > 0);
+  const status = snapshot.operations?.overall?.status;
+  document.getElementById("ops-state").dataset.status = status || "unknown";
+  const time = new Date(Number(snapshot.generated_epoch) * 1000);
+  const readings = {
+    "ops-state": ({healthy: "Operational", degraded: "Degraded", unavailable: "Unavailable", unknown: "Unknown"})[status] || "Unknown",
+    "ops-time": Number.isFinite(time.getTime()) ? "Updated " + time.toLocaleTimeString() : "",
+    "ops-checks": checks.length ? checks.filter(item => item.ok).length + "/" + checks.length : "—",
+    "ops-streams": sessions.filter(item => item.state === "playing").length,
+    "ops-servers": services.length ? services.filter(item => item.ok).length + " of " + services.length + " servers responding" : "No Plex data",
+    "ops-findings": open.length,
+    "ops-risk": snapshot.posture?.risk_level ? "Risk level · " + snapshot.posture.risk_level : "",
+  };
+  const times = checks.filter(item => item.ok && Number.isFinite(item.latency_ms)).map(item => item.latency_ms);
+  readings["ops-latency"] = times.length ? "Slowest check · " + Math.round(Math.max(...times)) + " ms" : "";
+  for (const [id, value] of Object.entries(readings)) document.getElementById(id).textContent = value;
+  const playbackList = document.getElementById("overview-playing-list");
+  if (playbackList) {
+    const playing = sessions.filter(item => item.state === "playing");
+    renderPlaybackTable(playbackList, playing.map(s => [
+      s.title || "Untitled media", s.user || "Unknown user", s.server, s.mode, s.bandwidth_kbps
+    ]), 4);
+    playbackList.closest("section").hidden = !playing.length;
+  }
+  const issues = open.map(item => item.title).filter(Boolean);
+  for (const check of checks) if (!check.ok) issues.push(check.name + " check failed");
+  document.getElementById("ops-issues").replaceChildren(...(issues.length ? issues : ["No active findings or failed endpoint checks."]).map(title => node("li", "", title)));
+  consoleView.hidden = false;
+  consoleView.parentElement.classList.add("console-ready");
 }

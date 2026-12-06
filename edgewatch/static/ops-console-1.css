@@ -1,0 +1,38 @@
+
+/* Operational summary, with a single reading surface and a persistent incident list. */
+#overview.console-ready .overview-title,#overview.console-ready .posture-card {display:none}
+#overview.console-ready {background:#171718;padding:clamp(12px,2vw,28px);color:#e9e9ea;border:1px solid #3a3a3b;border-radius:6px}
+#ops-console {margin:0 0 22px}
+.ops-heading,.ops-queue>div {display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ops-heading small {font:600 12px/1.3 system-ui;color:#c0c0c1}
+.ops-heading h2 {font:550 clamp(28px,4vw,52px)/1.13 system-ui;letter-spacing:-.055em;margin:3px 0 12px;color:#f8f8f9}
+.ops-heading time,.ops-readings small {font:12px/1.5 system-ui;color:#c1c1c2}
+.ops-readings {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-block:1px solid #444445;padding:16px 0}
+.ops-readings a {display:grid;align-content:start;gap:6px;padding:0 clamp(8px,2vw,24px);color:#d4d4d5;text-decoration:none;border-left:1px solid #444445}
+.ops-readings a:first-child {border:0;padding-left:0}
+.ops-readings a:hover strong,.ops-readings a:focus-visible strong {color:#f6dac5}
+.ops-readings span,.ops-queue h3 {font:600 14px/1.4 system-ui}
+.ops-readings strong {font:500 clamp(29px,4vw,48px)/1.05 ui-monospace,monospace;letter-spacing:-.07em;color:#f6dac5}
+.ops-queue {margin-top:18px;border-left:3px solid #eeb38e;padding:2px 14px;background:#262627}
+.ops-queue h3 {margin:7px 0;color:#f7f7f8}
+.ops-queue a {font:12px system-ui;color:#f6dac5}
+.ops-queue ul {padding:0;margin:4px 0 10px;list-style:none}
+.ops-queue li {font:14px/1.6 system-ui;color:#dededf}
+#overview.console-ready .hero-grid {display:grid;grid-template-columns:minmax(0,2fr) minmax(230px,1fr);grid-template-areas:"traffic activity";border:0;background:transparent;gap:16px}
+#overview.console-ready .traffic-card,#overview.console-ready .activity-card {margin:0;padding:16px;background:#262627;border:1px solid #444445;border-radius:5px}
+#overview.console-ready .activity-card .activity-grid {display:none}
+#overview.console-ready .activity-card .card-label {display:block;font:600 16px system-ui;color:#f1f1f2}
+#overview.console-ready .activity-footer {display:grid;gap:8px;color:#cbcbcc}
+#overview.console-ready .activity-footer #monthUsage {font-size:20px;color:#f6dac5}
+#overview.console-ready .traffic-rate-row strong {color:#f6dac5!important}
+@media(max-width:760px){
+ #overview.console-ready {border:0;padding:16px 12px}
+ #overview.console-ready .hero-grid {grid-template-columns:1fr;grid-template-areas:"traffic" "activity"}
+ #overview.console-ready .activity-card {display:block}
+ .ops-heading {display:block}.ops-heading time {display:block;margin-bottom:12px}
+ .ops-readings span {font-size:12px}.ops-readings small {font-size:11px}
+}
+
+#overview.console-ready .hero-grid {grid-template-columns:minmax(0,1fr);grid-template-areas:"traffic"}
+#overview.console-ready .activity-card {display:none!important}
+.monthly-transfer #racknerdIpAlignment:not([hidden]) {display:block;margin:8px 0 0;line-height:1.5}

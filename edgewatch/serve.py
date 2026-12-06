@@ -26,6 +26,7 @@ def main(argv: list[str] | None = None) -> int:
         access_log=False,
         server_header=False,
         date_header=True,
+        timeout_graceful_shutdown=5,
         log_level=os.environ.get("EDGEWATCH_LOG_LEVEL", "info").lower(),
     )
     return 0

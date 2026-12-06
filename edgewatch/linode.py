@@ -21,7 +21,7 @@ def _get_json(
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/json",
-            "User-Agent": "EdgeWatch/0.5.5",
+            "User-Agent": "EdgeWatch/0.6.0",
             "Connection": "close",
         },
         method="GET",
@@ -131,46 +131,84 @@ def fetch_linode_transfer(
         }
 
 
-def _legacy_firewall_attached(
+def _positive_int(value: object) -> int | None:
+    try:
+        parsed = int(value or 0)
+    except (TypeError, ValueError):
+        return None
+
+    return parsed if parsed > 0 else None
+
+
+def _firewall_devices_attached(
     config: LinodeConfig,
     token: str,
 ) -> tuple[bool, str, int | None]:
-    try:
-        _status, payload = _get_json(
-            f"/linode/instances/{config.linode_id}/firewalls",
-            token,
-        )
-    except urllib.error.HTTPError as exc:
-        detail = _http_error_detail(exc)
+    """Check the firewall-centric device list for this attachment.
 
-        if (
-            exc.code == 400
-            and "Linode Interfaces" in detail
-        ):
-            return _interface_firewall_attached(config, token)
+    Akamai documents the firewall devices endpoint as the authoritative
+    way to inspect the services assigned to a firewall.  It covers both
+    legacy Linode devices and the newer Linode Interface devices.
+    """
 
-        raise
+    _status, payload = _get_json(
+        (
+            f"/networking/firewalls/{config.firewall_id}"
+            "/devices?page_size=500"
+        ),
+        token,
+    )
 
     rows = payload.get("data")
 
     if not isinstance(rows, list):
         rows = []
 
-    attached = any(
-        isinstance(item, dict)
-        and int(item.get("id") or 0) == config.firewall_id
-        for item in rows
-    )
+    for device in rows:
+        if not isinstance(device, dict):
+            continue
 
-    return attached, "linode", None
+        entity = device.get("entity")
+
+        if not isinstance(entity, dict):
+            continue
+
+        entity_type = str(entity.get("type") or "").lower()
+        entity_id = _positive_int(entity.get("id"))
+
+        if (
+            entity_type == "linode"
+            and entity_id == config.linode_id
+        ):
+            return True, "linode", None
+
+        if entity_type != "linode_interface":
+            continue
+
+        parent = entity.get("parent_entity")
+        parent_id = (
+            _positive_int(parent.get("id"))
+            if isinstance(parent, dict)
+            else None
+        )
+
+        if parent_id == config.linode_id:
+            return True, "linode_interface", entity_id
+
+    return False, "firewall_devices", None
 
 
 def _interface_firewall_attached(
     config: LinodeConfig,
     token: str,
 ) -> tuple[bool, str, int | None]:
+    """Check firewalls assigned to the Linode's current interfaces."""
+
     _status, payload = _get_json(
-        f"/linode/instances/{config.linode_id}/interfaces",
+        (
+            f"/linode/instances/{config.linode_id}"
+            "/interfaces?page_size=500"
+        ),
         token,
     )
 
@@ -181,8 +219,6 @@ def _interface_firewall_attached(
 
     if not isinstance(interfaces, list):
         interfaces = []
-
-    matching_interface_id: int | None = None
 
     # Prefer default-route interfaces first.  Public Linode interfaces
     # normally have the default IPv4 and IPv6 routes.
@@ -201,20 +237,35 @@ def _interface_firewall_attached(
         ),
     )
 
-    for interface in ordered_interfaces:
-        interface_id = int(interface.get("id") or 0)
+    errors: list[Exception] = []
+    completed_probe = False
 
-        if interface_id <= 0:
+    for interface in ordered_interfaces:
+        interface_id = _positive_int(interface.get("id"))
+
+        if interface_id is None:
             continue
 
-        _fw_status, firewall_payload = _get_json(
-            (
-                f"/linode/instances/{config.linode_id}"
-                f"/interfaces/{interface_id}/firewalls"
-            ),
-            token,
-        )
+        try:
+            _fw_status, firewall_payload = _get_json(
+                (
+                    f"/linode/instances/{config.linode_id}"
+                    f"/interfaces/{interface_id}/firewalls"
+                    "?page_size=500"
+                ),
+                token,
+            )
+        except (
+            urllib.error.HTTPError,
+            urllib.error.URLError,
+            TimeoutError,
+            json.JSONDecodeError,
+            OSError,
+        ) as exc:
+            errors.append(exc)
+            continue
 
+        completed_probe = True
         firewalls = firewall_payload.get("data")
 
         if not isinstance(firewalls, list):
@@ -222,15 +273,98 @@ def _interface_firewall_attached(
 
         attached = any(
             isinstance(item, dict)
-            and int(item.get("id") or 0) == config.firewall_id
+            and _positive_int(item.get("id"))
+            == config.firewall_id
             for item in firewalls
         )
 
         if attached:
-            matching_interface_id = interface_id
-            return True, "linode_interface", matching_interface_id
+            return True, "linode_interface", interface_id
 
-    return False, "linode_interface", matching_interface_id
+    if errors and ordered_interfaces and not completed_probe:
+        raise errors[-1]
+
+    return False, "linode_interface", None
+
+
+def _legacy_firewall_attached(
+    config: LinodeConfig,
+    token: str,
+) -> tuple[bool, str, int | None]:
+    """Check the legacy Linode-level firewall assignment endpoint."""
+
+    _status, payload = _get_json(
+        (
+            f"/linode/instances/{config.linode_id}"
+            "/firewalls?page_size=500"
+        ),
+        token,
+    )
+
+    rows = payload.get("data")
+
+    if not isinstance(rows, list):
+        rows = []
+
+    attached = any(
+        isinstance(item, dict)
+        and _positive_int(item.get("id"))
+        == config.firewall_id
+        for item in rows
+    )
+
+    return attached, "linode", None
+
+
+def _firewall_attached(
+    config: LinodeConfig,
+    token: str,
+) -> tuple[bool, str, int | None]:
+    """Resolve attachment without making one failing API shape fatal.
+
+    Linode Interface deployments and legacy configuration-profile
+    deployments use different attachment endpoints.  Akamai has also
+    returned server errors from the legacy Linode-level endpoint for
+    Interface-based instances.  Probe the firewall device list first,
+    then the interface and legacy views.  A successful confirmation wins;
+    an error from one API shape is ignored when another supported view
+    completes successfully.
+    """
+
+    successful: list[tuple[bool, str, int | None]] = []
+    errors: list[Exception] = []
+
+    for probe in (
+        _firewall_devices_attached,
+        _interface_firewall_attached,
+        _legacy_firewall_attached,
+    ):
+        try:
+            result = probe(config, token)
+        except (
+            urllib.error.HTTPError,
+            urllib.error.URLError,
+            TimeoutError,
+            json.JSONDecodeError,
+            OSError,
+        ) as exc:
+            errors.append(exc)
+            continue
+
+        successful.append(result)
+
+        if result[0]:
+            return result
+
+    if successful:
+        # The firewall-centric device endpoint is first and is the most
+        # authoritative successful negative result.
+        return successful[0]
+
+    if errors:
+        raise errors[-1]
+
+    raise RuntimeError("No Linode firewall attachment probe completed")
 
 
 def fetch_linode_firewall(
@@ -281,7 +415,7 @@ def fetch_linode_firewall(
         )
 
         attached, attachment_type, interface_id = (
-            _legacy_firewall_attached(config, token)
+            _firewall_attached(config, token)
         )
 
         inbound = (

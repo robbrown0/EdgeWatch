@@ -1,0 +1,14 @@
+[Unit]
+Description=EdgeWatch privileged administration socket
+Documentation=file:/opt/edgewatch/current/README.md
+
+[Socket]
+ListenStream=/run/edgewatch-admin.sock
+SocketUser=root
+SocketGroup=edgewatch
+SocketMode=0660
+Accept=yes
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

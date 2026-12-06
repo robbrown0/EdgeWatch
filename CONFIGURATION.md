@@ -199,3 +199,144 @@ api_token = "READ_ONLY_TOKEN"
 sudo /opt/edgewatch/current/scripts/edgewatch-ctl.sh test
 sudo /opt/edgewatch/current/scripts/edgewatch-ctl.sh restart
 ```
+
+## Entra roles and the administration console
+
+EdgeWatch accepts exactly two Microsoft Entra application-role values:
+
+- `EdgeWatch.Admin`
+- `EdgeWatch.Viewer`
+
+Default Access, missing roles, and any other role value are rejected. oauth2-proxy must map the Entra `roles` claim to `X-Auth-Request-Groups`, and Caddy must remove client-supplied identity headers before copying the trusted proxy result.
+
+Administrators receive an Administration section under the settings gear. The console edits the private `/etc/edgewatch/site.toml` overlay and can replace or explicitly clear supported credentials. Stored credential values are masked by default. An `EdgeWatch.Admin` user may explicitly reveal one selected value after confirmation; the interface remasks it after 30 seconds. A blank replacement field leaves the current value unchanged.
+
+Every save is validated, backed up, written atomically, followed by a controlled EdgeWatch restart and health check. Failed runtime validation restores the prior files automatically.
+
+## R11 landing-page normalization and URL checks
+
+When Administration changes the public landing hostname, R11 updates these private overlay values together:
+
+- `[web].allowed_hosts`, preserving the previous host as a transition entry
+- `[monitoring].expected_public_hostnames`, making the new host primary while preserving existing monitored hosts
+- `[notifications].dashboard_url` when it still points to the previous landing host
+- the `url` value of any `[[url_checks]]` entry whose hostname exactly matches the previous landing host
+
+Single-line and multiline TOML assignments are supported.  Unrelated public checks, tunnel checks, ports, paths, queries, and check metadata are preserved.  Repeating normalization with the same old and new hostname produces no additional change.
+
+## R11 stored credential interaction
+
+Stored values remain masked until an `EdgeWatch.Admin` presses the eye control.  Reveal no longer requires a second browser confirmation because the authenticated button action is already protected and audited.  The revealed value is displayed in a read-only field, selected immediately, selected again on field click, and remasked after 30 seconds.
+
+## R10 notification-provider administration
+
+The Administration workspace manages every supported `[notifications]` setting:
+
+```toml
+[notifications]
+enabled = true
+provider = "ntfy"
+minimum_severity = "high"
+cooldown_seconds = 900
+recovery_notifications = true
+dashboard_url = "https://edgewatch.example.com"
+```
+
+The ntfy destination and optional bearer token remain in `/etc/edgewatch/secrets.toml`:
+
+```toml
+[ntfy]
+url = "https://ntfy.example.com/private-topic"
+token = "OPTIONAL_BEARER_TOKEN"
+```
+
+The portal validates the provider, severity, cooldown, dashboard URL, and the requirement for an ntfy destination when notifications are enabled. The Send saved-config test action uses the currently saved configuration, not unsaved fields.
+
+## R10 public landing page
+
+Administration discovers the active public hostname from oauth2-proxy and shows the related local control-plane state. A hostname change requires:
+
+- a public fully qualified domain name
+- DNS for the new hostname that overlaps the current hostname address set
+- the generated `/oauth2/callback` URI registered in the Microsoft Entra Web application
+- successful validation by the installed Caddy and oauth2-proxy binaries
+
+A successful apply preserves the previous hostname as a transition alias, updates local Caddy and oauth2-proxy configuration, updates the EdgeWatch host allowlist and expected hostname monitoring, and updates the notification dashboard link when it referenced the old hostname.
+
+Microsoft Entra is an external control plane. EdgeWatch does not modify the app registration. The administrator must register the displayed callback URI before confirming the change.
+
+## R10 renewable sessions
+
+For the Microsoft Entra v2.0 authorization-code flow, oauth2-proxy is configured with:
+
+```toml
+scope = "openid profile email offline_access"
+cookie_refresh = "45m"
+cookie_expire = "8h"
+```
+
+Existing sessions must sign out and sign in once after this migration so the new authorization request can receive a refresh token.
+
+
+## R12 reputation providers
+
+Reputation settings belong in the private site configuration.  The feature is disabled by default.
+
+```toml
+[reputation]
+enabled = false
+cache_seconds = 86400
+error_cache_seconds = 900
+lookup_timeout_seconds = 5
+worker_interval_seconds = 1
+queue_limit = 1000
+
+[reputation.abuseipdb]
+enabled = false
+daily_query_limit = 900
+max_age_days = 90
+
+[reputation.greynoise]
+enabled = false
+daily_query_limit = 250
+
+[reputation.spamhaus]
+enabled = false
+daily_query_limit = 1000
+dataset = "ZEN"
+
+[reputation.virustotal]
+enabled = false
+daily_query_limit = 250
+```
+
+Provider credentials belong only in `/etc/edgewatch/secrets.toml`:
+
+```toml
+[reputation]
+abuseipdb_api_key = ""
+greynoise_api_key = ""
+spamhaus_dqs_key = ""
+virustotal_api_key = ""
+```
+
+### Required fields
+
+- AbuseIPDB requires an API key.  `max_age_days` controls the report lookback requested from the check endpoint.
+- GreyNoise Community can operate without a key at the provider's anonymous limit.  A key can be added for authenticated access.
+- Spamhaus requires a DQS key.  `dataset` accepts `ZEN`, `SBL`, `XBL`, `SBL-XBL`, `PBL`, or `AUTHBL`.
+- VirusTotal requires an API key.
+
+`daily_query_limit` is an EdgeWatch local safety limit, not a claim about the provider plan.  Set it at or below the allowance for the account and license in use.
+
+### Manual testing
+
+The Administration query tool accepts one public routable IPv4 or IPv6 address.  It uses the currently saved provider configuration and can optionally ignore the EdgeWatch cache.  Private, loopback, link-local, reserved, and malformed addresses are rejected.
+
+### Score meaning
+
+`edgewatch-reputation-v1` returns 0 through 100, where 100 is best.  Provider results remain visible next to the aggregate so the score can be reviewed rather than treated as an unexplained verdict.  Provider errors and local rate-limit events do not become malicious evidence.
+
+### Evaluation boundary
+
+R12 does not expose reputation on the main dashboard and does not use reputation for blocking.  Enabling providers only enables passive enrichment and manual testing.

@@ -1,0 +1,135 @@
+name: Full server release
+
+on:
+  push:
+    branches: [release/0.6.1-r9-full-install]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-server-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.lock ruff bandit
+      - name: Source tests and checks
+        env:
+          PYTHONPATH: .
+          PYTHONWARNINGS: error::ResourceWarning
+        run: |
+          python -m unittest discover -s tests -q
+          python -m compileall -q edgewatch tests scripts
+          python -m pip check
+          ruff check edgewatch tests scripts
+          bandit -q -r edgewatch
+          for file in edgewatch/static/*.js; do node --check "$file"; done
+          for file in scripts/*.sh; do bash -n "$file"; done
+          bash scripts/verify-units.sh
+
+  fresh-server:
+    needs: source
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build complete archive and verify extracted manifest
+        run: |
+          PYTHONPATH=. python3 scripts/package-release.py --output "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP/package"
+          sha256sum -c edgewatch-0.6.1-r9-install.tar.gz.sha256
+          tar -xzf edgewatch-0.6.1-r9-install.tar.gz
+          cd edgewatch-0.6.1-r9
+          sha256sum --quiet -c MANIFEST.sha256
+      - name: Real clean-server install, authentication and socket acceptance
+        run: |
+          cd "$RUNNER_TEMP/package/edgewatch-0.6.1-r9"
+          sudo bash scripts/install.sh --preflight-only
+          sudo bash scripts/install.sh
+          sudo env PYTHONPATH=/opt/edgewatch/current /opt/edgewatch/current/venv/bin/python /opt/edgewatch/current/scripts/verify-install.py
+          sudo -u edgewatch env PYTHONPATH=/opt/edgewatch/current /opt/edgewatch/current/venv/bin/python /opt/edgewatch/current/scripts/check-admin-socket.py
+          if sudo bash scripts/install.sh; then
+            echo 'Installer incorrectly overwrote existing deployment' >&2
+            exit 1
+          fi
+      - name: Real first-install activation failure cleans up
+        run: |
+          cd "$RUNNER_TEMP/package/edgewatch-0.6.1-r9"
+          sudo bash /opt/edgewatch/current/scripts/uninstall.sh --purge
+          # Deliberately fail the acceptance helper in this test-only fixture.
+          printf 'raise SystemExit(1)\n' > scripts/verify-install.py
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          path = Path('MANIFEST.sha256')
+          lines = path.read_text().splitlines()
+          path.write_text('\n'.join(
+              f'{hashlib.sha256(Path(name).read_bytes()).hexdigest()}  {name}'
+              for line in lines for _digest, name in [line.split('  ', 1)]
+          ) + '\n')
+          PY
+          if sudo bash scripts/install.sh --skip-system-packages; then
+            echo 'Installer accepted forced health failure' >&2
+            exit 1
+          fi
+          test ! -e /opt/edgewatch/current
+          test ! -d /var/lib/edgewatch
+          test ! -f /etc/systemd/system/edgewatch-attribution.socket
+          test ! -f /etc/systemd/system/edgewatch-admin.socket
+          ! systemctl is-active --quiet edgewatch-web.service
+      - name: Diagnostic service status on failure
+        if: failure()
+        run: |
+          sudo systemctl --no-pager --full status edgewatch-agent edgewatch-web edgewatch-monitor-users edgewatch-admin.socket edgewatch-attribution.socket || true
+          sudo journalctl -u edgewatch-agent -u edgewatch-web -u 'edgewatch-admin@*' --no-pager -n 150 || true
+
+  publish:
+    needs: [source, fresh-server]
+    if: github.ref == 'refs/heads/release/0.6.1-r9-full-install'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package the exact tested source
+        run: |
+          PYTHONPATH=. python3 scripts/package-release.py --output "$RUNNER_TEMP/release"
+          cd "$RUNNER_TEMP/release"
+          sha256sum -c edgewatch-0.6.1-r9-install.tar.gz.sha256
+      - name: Publish only after both clean-server installs pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          if gh release view v0.6.1-r9 >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to replace immutable assets.' >&2
+            exit 1
+          fi
+          gh release create v0.6.1-r9 \
+            --target "$RELEASE_SHA" \
+            --title 'EdgeWatch 0.6.1 R9 — Full Server Install' \
+            --notes-file RELEASE_NOTES.md \
+            --latest \
+            "$RUNNER_TEMP/release/edgewatch-0.6.1-r9-install.tar.gz" \
+            "$RUNNER_TEMP/release/edgewatch-0.6.1-r9-install.tar.gz.sha256" \
+            "$RUNNER_TEMP/release/release.json"

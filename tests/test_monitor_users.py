@@ -59,7 +59,8 @@ class MonitorUsersTests(unittest.TestCase):
             "/api/v1/monitor-users/heartbeat",
             method="POST",
             headers={
-                "X-Auth-Request-Email": ("a" * 300) + "@example.com",
+                "X-Auth-Request-Email": ("a" * 240) + "@example.com",
+                "X-Auth-Request-Groups": "EdgeWatch.Viewer",
                 "X-Auth-Request-User": "Display " + ("N" * 200),
                 "User-Agent": "Agent/" + ("x" * 900),
                 "X-Forwarded-For": "203.0.113.10",
@@ -82,6 +83,7 @@ class MonitorUsersTests(unittest.TestCase):
                     "email": f"synthetic-{index}@example.com",
                     "device": "Test",
                     "browser": "Test",
+                    "role": "EdgeWatch.Viewer",
                     "first_seen_epoch": now + index,
                     "last_seen_epoch": now + index,
                 }
@@ -91,6 +93,7 @@ class MonitorUsersTests(unittest.TestCase):
             method="POST",
             headers={
                 "X-Auth-Request-Email": "bounded@example.com",
+                "X-Auth-Request-Groups": "EdgeWatch.Viewer",
                 "User-Agent": "Bounded/1.0",
             },
             data=b"",
@@ -120,6 +123,7 @@ class MonitorUsersTests(unittest.TestCase):
             method="POST",
             headers={
                 "X-Auth-Request-Email": "alex@example.com",
+                "X-Auth-Request-Groups": "EdgeWatch.Admin",
                 "X-Auth-Request-User": "Alex Example",
                 "User-Agent": (
                     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) "
@@ -131,7 +135,13 @@ class MonitorUsersTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
 
-        status, payload = self.request("/api/v1/monitor-users")
+        status, payload = self.request(
+            "/api/v1/monitor-users",
+            headers={
+                "X-Auth-Request-Email": "alex@example.com",
+                "X-Auth-Request-Groups": "EdgeWatch.Admin",
+            },
+        )
         self.assertEqual(status, 200)
         self.assertEqual(payload["active_count"], 1)
         self.assertEqual(payload["user_count"], 1)
@@ -140,7 +150,21 @@ class MonitorUsersTests(unittest.TestCase):
         self.assertEqual(user["display_name"], "Alex Example")
         self.assertEqual(user["device"], "iPhone")
         self.assertEqual(user["browser"], "Safari")
+        self.assertEqual(user["role"], "EdgeWatch.Admin")
         self.assertNotIn("address", user)
+
+    def test_default_access_and_missing_roles_are_rejected(self) -> None:
+        for groups, expected in ((None, 403), ("Default Access", 403), ("Unrelated.Role", 403)):
+            headers = {"X-Auth-Request-Email": "alex@example.com"}
+            if groups is not None:
+                headers["X-Auth-Request-Groups"] = groups
+            status, payload = self.request(
+                "/api/v1/monitor-users/heartbeat",
+                method="POST",
+                headers=headers,
+                data=b"",
+            )
+            self.assertEqual(status, expected, payload)
 
     def test_display_name_and_browser_classification(self) -> None:
         self.assertEqual(monitor_users.display_name("jane_doe@example.com"), "Jane Doe")

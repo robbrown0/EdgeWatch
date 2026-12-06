@@ -1,0 +1,14 @@
+
+.outside-view {display:none!important}
+.view-selector {display:none}
+.section-nav a[aria-current="page"] {background:#424243;color:#fff;border-left-color:#eeb38e}
+body[data-workspace] .dashboard-grid > .panel:only-child,
+body[data-workspace="streamingActivityPanel"] #streamingActivityPanel,
+body[data-workspace="connection-map"] .map-panel,
+body[data-workspace="connection-map"] .flow-panel {grid-column:1/-1}
+@media(max-width:760px){
+ body[data-workspace] .section-nav {display:none}
+ body[data-workspace] .view-selector {order:-1;display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:#2e2e2f;color:#d4d4d5;font-size:13px;}
+ .view-selector select {border:1px solid #5e5e5f;border-radius:4px;background:#202021;color:white;padding:7px 10px;min-width:55%}
+ .shell .topbar {justify-content:space-between;}
+}

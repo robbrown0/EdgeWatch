@@ -49,6 +49,3 @@ Thumbs.db
 .vscode/
 *.swp
 *~
-
-# Local site-specific configuration
-deploy/site.toml

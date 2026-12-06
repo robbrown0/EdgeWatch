@@ -185,20 +185,25 @@ class Storage:
 
     def history(self, since_ts: int, limit: int) -> list[dict[str, object]]:
         with self.connect(readonly=True) as connection:
+            bounds = connection.execute(
+                "SELECT COUNT(*), MIN(ts), MAX(ts) FROM samples WHERE ts >= ?", (int(since_ts),)
+            ).fetchone()
+            count, first, last = bounds
+            if not count or limit < 1:
+                return []
+            # Preserve raw samples for short windows. Longer windows average
+            # throughput across time buckets spanning the full available range.
+            width = 1 if count <= limit else (last - first + limit) // limit
             rows = connection.execute(
                 """
-                SELECT * FROM (
-                    SELECT ts, cpu_percent, memory_percent, disk_percent, load1,
-                           rx_bps, tx_bps, established_connections, failed_ssh, risk_score,
-                           plex_streams, public_peers, active_findings
-                    FROM samples
-                    WHERE ts >= ?
-                    ORDER BY ts DESC
-                    LIMIT ?
-                ) recent
-                ORDER BY ts ASC
+                SELECT MAX(ts) AS ts, cpu_percent, memory_percent, disk_percent, load1,
+                       AVG(rx_bps) AS rx_bps, AVG(tx_bps) AS tx_bps,
+                       established_connections, failed_ssh, risk_score,
+                       plex_streams, public_peers, active_findings
+                FROM samples WHERE ts BETWEEN ? AND ?
+                GROUP BY (ts - ?) / ? ORDER BY MAX(ts)
                 """,
-                (int(since_ts), int(limit)),
+                (first, last, first, width),
             ).fetchall()
         return [dict(row) for row in rows]
 

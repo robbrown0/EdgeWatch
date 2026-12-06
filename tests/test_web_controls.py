@@ -100,6 +100,7 @@ session_refresh = "Every 1 hour"
             "content-type": "application/json",
             "x-edgewatch-action": "finding-acknowledgement",
             "x-auth-request-email": "alex@example.com",
+            "x-auth-request-groups": "EdgeWatch.Viewer",
         }
 
     def test_identity_metadata_requires_authentication_and_omits_secrets(self) -> None:
@@ -121,6 +122,7 @@ session_refresh = "Every 1 hour"
                 headers={
                     "host": "localhost",
                     "x-auth-request-email": "alex@example.com",
+                    "x-auth-request-groups": "EdgeWatch.Viewer",
                 },
             )
             self.assertEqual(status, 200, body)
@@ -137,6 +139,9 @@ session_refresh = "Every 1 hour"
             )
             self.assertEqual(payload["session_lifetime"], "8 hours")
             self.assertTrue(payload["configured"])
+            self.assertEqual(payload["role"], "EdgeWatch.Viewer")
+            self.assertFalse(payload["is_admin"])
+            self.assertEqual(payload["accepted_roles"], ["EdgeWatch.Admin", "EdgeWatch.Viewer"])
             self.assertNotIn("client_secret", payload)
             self.assertNotIn("cookie_secret", payload)
             self.assertNotIn("token", payload)
@@ -207,6 +212,148 @@ session_refresh = "Every 1 hour"
             missing = json.dumps({"fingerprint": "not-active", "acknowledged": True}).encode()
             status, _, _ = self.request(app, "POST", "/api/v1/finding-acknowledgements", headers=self.valid_headers(), body=missing)
             self.assertEqual(status, 404)
+
+    def test_only_named_app_roles_are_accepted_and_admin_endpoints_are_server_enforced(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as folder:
+            app = self.make_app(Path(folder))
+            for groups in (None, "", "Default Access", "Unrelated.Role"):
+                headers = {"host": "localhost", "x-auth-request-email": "alex@example.com"}
+                if groups is not None:
+                    headers["x-auth-request-groups"] = groups
+                status, _, _ = self.request(app, "GET", "/api/v1/identity", headers=headers)
+                self.assertEqual(status, 403, groups)
+
+            viewer = {
+                "host": "localhost",
+                "x-auth-request-email": "viewer@example.com",
+                "x-auth-request-groups": "EdgeWatch.Viewer",
+            }
+            status, _, _ = self.request(app, "GET", "/api/v1/admin/config", headers=viewer)
+            self.assertEqual(status, 403)
+
+            admin = {
+                "host": "localhost",
+                "x-auth-request-email": "admin@example.com",
+                "x-auth-request-groups": "EdgeWatch.Admin",
+            }
+            with patch("edgewatch.web._admin_helper_request", return_value={
+                "ok": True,
+                "site_toml": "[web]\n",
+                "secret_status": {},
+            }):
+                status, _, body = self.request(app, "GET", "/api/v1/admin/config", headers=admin)
+            self.assertEqual(status, 200, body)
+
+    def test_admin_secret_reveal_and_notification_test_are_role_and_action_protected(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as folder:
+            app = self.make_app(Path(folder))
+            viewer_headers = {
+                "host": "localhost",
+                "origin": "http://localhost",
+                "content-type": "application/json",
+                "x-edgewatch-action": "admin-secret-reveal",
+                "x-auth-request-email": "viewer@example.com",
+                "x-auth-request-groups": "EdgeWatch.Viewer",
+            }
+            status, _, _ = self.request(
+                app,
+                "POST",
+                "/api/v1/admin/secrets/reveal",
+                headers=viewer_headers,
+                body=json.dumps({"name": "ntfy_token"}).encode(),
+            )
+            self.assertEqual(status, 403)
+
+            admin_headers = {
+                "host": "localhost",
+                "origin": "http://localhost",
+                "content-type": "application/json",
+                "x-edgewatch-action": "admin-secret-reveal",
+                "x-auth-request-email": "admin@example.com",
+                "x-auth-request-groups": "EdgeWatch.Admin",
+            }
+            with patch(
+                "edgewatch.web._admin_helper_request",
+                return_value={
+                    "ok": True,
+                    "name": "ntfy_token",
+                    "value": "test-token",
+                    "expires_in_seconds": 30,
+                },
+            ) as helper:
+                status, _, body = self.request(
+                    app,
+                    "POST",
+                    "/api/v1/admin/secrets/reveal",
+                    headers=admin_headers,
+                    body=json.dumps({"name": "ntfy_token"}).encode(),
+                )
+            self.assertEqual(status, 200, body)
+            helper.assert_called_once_with({
+                "action": "secret-reveal",
+                "name": "ntfy_token",
+                "actor": "admin@example.com",
+            })
+
+            wrong_action = dict(admin_headers)
+            wrong_action["x-edgewatch-action"] = "admin-notification-test"
+            status, _, _ = self.request(
+                app,
+                "POST",
+                "/api/v1/admin/secrets/reveal",
+                headers=wrong_action,
+                body=json.dumps({"name": "ntfy_token"}).encode(),
+            )
+            self.assertEqual(status, 403)
+
+            notification_headers = dict(admin_headers)
+            notification_headers["x-edgewatch-action"] = "admin-notification-test"
+            with patch(
+                "edgewatch.web._admin_helper_request",
+                return_value={"ok": True, "provider": "ntfy"},
+            ) as helper:
+                status, _, body = self.request(
+                    app,
+                    "POST",
+                    "/api/v1/admin/notifications/test",
+                    headers=notification_headers,
+                    body=b"{}",
+                )
+            self.assertEqual(status, 200, body)
+            helper.assert_called_once_with({
+                "action": "notification-test",
+                "actor": "admin@example.com",
+            })
+
+    def test_admin_configuration_body_limit_is_larger_but_bounded(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as folder:
+            app = self.make_app(Path(folder))
+            headers = {
+                "host": "localhost",
+                "origin": "http://localhost",
+                "content-type": "application/json",
+                "x-edgewatch-action": "admin-config-validate",
+                "x-auth-request-email": "admin@example.com",
+                "x-auth-request-groups": "EdgeWatch.Admin",
+            }
+            body = json.dumps({"site_toml": "[web]\n# " + ("x" * 5000)}).encode()
+            with patch("edgewatch.web._admin_helper_request", return_value={"ok": True, "validation": {}}):
+                status, _, response = self.request(
+                    app, "POST", "/api/v1/admin/config/validate", headers=headers, body=body
+                )
+            self.assertEqual(status, 200, response)
+
+            headers["content-length"] = "131073"
+            status, _, _ = self.request(
+                app, "POST", "/api/v1/admin/config/validate", headers=headers, body=b"{}"
+            )
+            self.assertEqual(status, 413)
 
     def test_other_mutations_remain_blocked_and_body_is_bounded(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
