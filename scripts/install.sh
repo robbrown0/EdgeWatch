@@ -48,6 +48,7 @@ RELEASE_DIR="$BASE_DIR/releases/${CACHE_KEY}-${STAMP}"
 SWITCHED=0
 UNITS_TOUCHED=0
 DATA_CREATED=0
+NODE_ARCHIVE=""
 RELEASE_CREATED=0
 CREATED_CONFIGS=()
 rollback() {
@@ -65,6 +66,7 @@ rollback() {
     if (( DATA_CREATED )); then rm -rf -- "$DATA_DIR"; fi
     for file in "${CREATED_CONFIGS[@]}"; do rm -f -- "$file"; done
   fi
+  [[ -z "$NODE_ARCHIVE" ]] || rm -f -- "$NODE_ARCHIVE"
   exit "$code"
 }
 trap rollback EXIT
@@ -72,13 +74,13 @@ if (( ! SKIP_PACKAGES )); then
   log 'Installing Ubuntu runtime packages'
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq python3 python3-venv python3-pip nodejs curl ca-certificates iproute2 wireguard-tools ufw apparmor-utils nftables
+  apt-get install -y -qq python3 python3-venv python3-pip nodejs curl ca-certificates xz-utils iproute2 wireguard-tools ufw apparmor-utils nftables
   if (( OPTIONAL )); then
     apt-get install -y -qq conntrack || log 'Optional conntrack unavailable: forwarded-flow visibility is reduced.'
     if apt-cache show geoipupdate >/dev/null 2>&1; then apt-get install -y -qq geoipupdate || log 'Optional GeoIP updater unavailable.'; fi
   fi
 fi
-for required in python3 node curl ip nft systemctl runuser; do command -v "$required" >/dev/null || fail "Missing command: $required"; done
+for required in python3 curl ip nft systemctl runuser; do command -v "$required" >/dev/null || fail "Missing command: $required"; done
 command -v conntrack >/dev/null || log 'Conntrack is unavailable; zero forwarded flows may mean reduced visibility.'
 getent group edgewatch >/dev/null || groupadd --system edgewatch
 id edgewatch >/dev/null 2>&1 || useradd --system --gid edgewatch --home-dir "$DATA_DIR" --shell /usr/sbin/nologin edgewatch
@@ -102,6 +104,29 @@ python3 -m venv "$RELEASE_DIR/venv"
 "$RELEASE_DIR/venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir --no-deps -r "$RELEASE_DIR/requirements.lock"
 "$RELEASE_DIR/venv/bin/python" -m pip check
 chown -R root:edgewatch "$RELEASE_DIR"
+# Jammy's system Node.js is too old for the frontend acceptance suite.
+# Install a checksum-pinned official Node only inside this release when needed.
+node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+if (( node_major < 18 )); then
+  case "$(uname -m)" in
+    x86_64) node_arch=x64; node_sha=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8 ;;
+    aarch64) node_arch=arm64; node_sha=2babb9eb5264860d540849f4b064a6fbdebcdc323657d9d382ce23d313fd5e09 ;;
+    *) fail 'Install Node.js 18+ before using this architecture.' ;;
+  esac
+  log 'Provisioning release-local Node.js 22.23.5 for frontend validation'
+  NODE_ARCHIVE="$(mktemp)"
+  curl --proto '=https' --tlsv1.2 --fail --location --retry 3 --max-time 180 \
+    "https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-${node_arch}.tar.xz" -o "$NODE_ARCHIVE"
+  printf '%s  %s\n' "$node_sha" "$NODE_ARCHIVE" | sha256sum --check --status || fail 'Node.js archive checksum mismatch.'
+  install -d -o root -g edgewatch -m 0750 "$RELEASE_DIR/tools/node"
+  tar -xJf "$NODE_ARCHIVE" --no-same-owner --strip-components=1 -C "$RELEASE_DIR/tools/node"
+  rm -f -- "$NODE_ARCHIVE"
+  NODE_ARCHIVE=""
+  chown -R root:edgewatch "$RELEASE_DIR/tools"
+  export PATH="$RELEASE_DIR/tools/node/bin:$PATH"
+fi
+command -v node >/dev/null || fail 'Node.js is required for validation.'
+
 log 'Validating the extracted application before activation'
 (cd "$RELEASE_DIR" && PYTHONWARNINGS=error::ResourceWarning PYTHONPATH=. venv/bin/python -m unittest discover -s tests -q)
 "$RELEASE_DIR/venv/bin/python" -m compileall -q "$RELEASE_DIR/edgewatch" "$RELEASE_DIR/tests"

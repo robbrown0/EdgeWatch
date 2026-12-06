@@ -64,7 +64,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/package/edgewatch-0.6.1-r9"
           sudo bash scripts/install.sh --preflight-only
-          sudo bash scripts/install.sh
+          sudo env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash scripts/install.sh
           sudo env PYTHONPATH=/opt/edgewatch/current /opt/edgewatch/current/venv/bin/python /opt/edgewatch/current/scripts/verify-install.py
           sudo -u edgewatch env PYTHONPATH=/opt/edgewatch/current /opt/edgewatch/current/venv/bin/python /opt/edgewatch/current/scripts/check-admin-socket.py
           if sudo bash scripts/install.sh; then

@@ -5,7 +5,7 @@ This is a **complete fresh-server distribution**, based on the running 0.6.1 R9 
 ## Requirements
 
 - Ubuntu 22.04 or 24.04 with systemd and administrator access.
-- Python 3.10+; the installer provisions Python/venv, Node.js, curl, networking tools and nftables using Ubuntu packages. Internet access to Ubuntu and PyPI is required.
+- Python 3.10+; the installer provisions Python/venv, Node.js, curl, networking tools and nftables using Ubuntu packages. Internet access to Ubuntu and PyPI is required. When the system Node.js is older than 18 (including stock Ubuntu 22.04), a checksum-pinned official Node.js 22.23.5 is provisioned inside the release for frontend validation; that step also requires nodejs.org access. It does not replace the system Node installation.
 - A dashboard hostname and Caddy reverse proxy for public HTTPS.
 - oauth2-proxy with Microsoft Entra application roles for authenticated access.
 - Optional: WireGuard, Plex, Arrify, GeoIP/MMDB, local PMTiles, Linode, ntfy, reputation-provider accounts, or a private release-monitor relay.
