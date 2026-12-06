@@ -66,29 +66,6 @@ for (const button of document.querySelectorAll('[data-copy]')) {
     }
   });
 }
-const detail = document.querySelector('#connection-detail');
-const connections = {
-  https: {title:'198.51.100.24', service:'HTTPS / TCP', process:'caddy', origin:'Observed network flow', identity:'Unknown', evidence:'Host socket observation'},
-  dns: {title:'203.0.113.53', service:'DNS / UDP', process:'systemd-resolved', origin:'Local process', identity:'Not asserted', evidence:'Local process and socket'},
-  tunnel: {title:'192.0.2.18', service:'WireGuard', process:'Unknown', origin:'Forwarded client', identity:'Unknown', evidence:'Limited tunnel evidence'}
-};
-for (const button of document.querySelectorAll('[data-inspect]')) {
-  button.addEventListener('click', () => {
-    const row = connections[button.dataset.inspect];
-    document.querySelector('#detail-title').textContent = row.title;
-    const dl = document.querySelector('#detail-content'); dl.replaceChildren();
-    for (const [label, key] of [['Service','service'],['Local process','process'],['Flow origin','origin'],['Account identity','identity'],['Evidence','evidence']]) {
-      const group = document.createElement('div');
-      const term = document.createElement('dt'); term.textContent = label;
-      const value = document.createElement('dd'); value.textContent = row[key];
-      group.append(term, value); dl.append(group);
-    }
-    detail.showModal();
-  });
-}
-detail?.querySelector('.dialog-close').addEventListener('click', () => detail.close());
-detail?.addEventListener('click', event => { if (event.target === detail) { const rect = detail.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) detail.close(); } });
-
 const form = document.querySelector('#contact-form');
 if (form) {
   const status = document.querySelector('#contact-status');
