@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: full-server-release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   source:
@@ -121,6 +121,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_SHA: ${{ github.sha }}
         run: |
+          branch_sha="$(git ls-remote origin refs/heads/release/0.6.1-r9-full-install | cut -f1)"
+          test "$branch_sha" = "$RELEASE_SHA" || { echo 'Superseded source; refusing publication.' >&2; exit 1; }
           if gh release view v0.6.1-r9 >/dev/null 2>&1; then
             echo 'Release already exists; refusing to replace immutable assets.' >&2
             exit 1
