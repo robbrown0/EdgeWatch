@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,9 @@ class CaddyActivitySource:
     hosts: tuple[str, ...] = field(default_factory=tuple)
     kind: str = "https"
     label: str = "HTTPS request"
+    scheme: str = "https"
+    listener_port: int = 443
+    service_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,46 @@ class NotificationConfig:
 
 
 @dataclass(frozen=True)
+class ReputationProviderConfig:
+    enabled: bool = False
+    daily_query_limit: int = 250
+    max_age_days: int = 90
+    dataset: str = "ZEN"
+
+
+@dataclass(frozen=True)
+class ReputationConfig:
+    enabled: bool = False
+    cache_seconds: int = 86400
+    error_cache_seconds: int = 900
+    lookup_timeout_seconds: float = 5.0
+    worker_interval_seconds: float = 1.0
+    queue_limit: int = 1000
+    observation_retention_days: int = 30
+    provider_query_retention_days: int = 30
+    cleanup_interval_seconds: int = 3600
+    cleanup_batch_size: int = 1000
+    abuseipdb: ReputationProviderConfig = field(
+        default_factory=lambda: ReputationProviderConfig(
+            daily_query_limit=900,
+            max_age_days=90,
+        )
+    )
+    greynoise: ReputationProviderConfig = field(
+        default_factory=lambda: ReputationProviderConfig(daily_query_limit=250)
+    )
+    spamhaus: ReputationProviderConfig = field(
+        default_factory=lambda: ReputationProviderConfig(
+            daily_query_limit=1000,
+            dataset="ZEN",
+        )
+    )
+    virustotal: ReputationProviderConfig = field(
+        default_factory=lambda: ReputationProviderConfig(daily_query_limit=250)
+    )
+
+
+@dataclass(frozen=True)
 class IdentityConfig:
     provider: str = "Microsoft Entra ID"
     directory_name: str = ""
@@ -95,7 +139,7 @@ class IdentityConfig:
 
 @dataclass(frozen=True)
 class AppConfig:
-    version: str = "0.5.5"
+    version: str = "0.5.9"
     sample_interval_seconds: int = 3
     history_interval_seconds: int = 10
     security_interval_seconds: int = 30
@@ -135,6 +179,7 @@ class AppConfig:
     linode: LinodeConfig = field(default_factory=LinodeConfig)
     notifications: NotificationConfig = field(default_factory=NotificationConfig)
     identity: IdentityConfig = field(default_factory=IdentityConfig)
+    reputation: ReputationConfig = field(default_factory=ReputationConfig)
 
     @property
     def database_path(self) -> Path:
@@ -158,11 +203,20 @@ class NtfySecret:
 
 
 @dataclass(frozen=True)
+class ReputationSecrets:
+    abuseipdb_api_key: str = ""
+    greynoise_api_key: str = ""
+    spamhaus_dqs_key: str = ""
+    virustotal_api_key: str = ""
+
+
+@dataclass(frozen=True)
 class Secrets:
     default_plex_token: str = ""
     plex_tokens: tuple[PlexToken, ...] = field(default_factory=tuple)
     ntfy: NtfySecret = field(default_factory=NtfySecret)
     linode_api_token: str = ""
+    reputation: ReputationSecrets = field(default_factory=ReputationSecrets)
 
     def plex_token_for(self, name: str) -> str:
         for item in self.plex_tokens:
@@ -200,11 +254,50 @@ def _https_or_http_url(value: str, field_name: str) -> str:
     return url.rstrip("/")
 
 
-def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
+def _notification_provider(value: object) -> str:
+    provider = str(value or "ntfy").strip().lower()
+    if provider != "ntfy":
+        raise ValueError("notifications.provider must be ntfy")
+    return provider
+
+
+def _notification_severity(value: object) -> str:
+    severity = str(value or "high").strip().lower()
+    if severity not in {"low", "medium", "high", "critical"}:
+        raise ValueError("notifications.minimum_severity must be low, medium, high, or critical")
+    return severity
+
+
+ADDITIVE_OVERLAY_PATHS = {
+    ("monitoring", "services"),
+    ("monitoring", "expected_public_hostnames"),
+}
+
+
+def _ordered_unique_overlay(values: list[Any]) -> list[Any]:
+    result: list[Any] = []
+    seen: set[str] = set()
+    for value in values:
+        marker = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+        if marker not in seen:
+            seen.add(marker)
+            result.append(value)
+    return result
+
+
+def _deep_merge(
+    base: dict[str, Any],
+    overlay: dict[str, Any],
+    path: tuple[str, ...] = (),
+) -> dict[str, Any]:
     merged = dict(base)
     for key, value in overlay.items():
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = _deep_merge(merged[key], value)
+        child_path = path + (str(key),)
+        existing = merged.get(key)
+        if child_path in ADDITIVE_OVERLAY_PATHS and isinstance(existing, list) and isinstance(value, list):
+            merged[key] = _ordered_unique_overlay([*existing, *value])
+        elif isinstance(value, dict) and isinstance(existing, dict):
+            merged[key] = _deep_merge(existing, value, child_path)
         else:
             merged[key] = value
     return merged
@@ -243,6 +336,7 @@ def load_config(path: str | Path) -> AppConfig:
     linode_raw = raw.get("linode", {})
     notifications_raw = raw.get("notifications", {})
     identity_raw = raw.get("identity", {})
+    reputation_raw = raw.get("reputation", {})
 
     checks: list[URLCheck] = []
     for item in raw.get("url_checks", []):
@@ -301,6 +395,9 @@ def load_config(path: str | Path) -> AppConfig:
                 hosts=tuple(host.lower() for host in hosts),
                 kind=str(item.get("kind", "https")).strip().lower()[:80] or "https",
                 label=str(item.get("label", "HTTPS request")).strip()[:160] or "HTTPS request",
+                scheme=str(item.get("scheme", "https")).strip().lower()[:16] or "https",
+                listener_port=max(1, min(65535, int(item.get("listener_port", 443)))),
+                service_id=str(item.get("service_id", "")).strip().lower()[:120],
             )
         )
 
@@ -323,6 +420,36 @@ def load_config(path: str | Path) -> AppConfig:
     data_dir = Path(str(app.get("data_dir", "/var/lib/edgewatch")))
     runtime_dir = Path(str(app.get("runtime_dir", "/run/edgewatch")))
     secrets_path = Path(str(app.get("secrets_path", "/etc/edgewatch/secrets.toml")))
+
+    def reputation_provider(
+        name: str,
+        *,
+        default_limit: int,
+        default_max_age: int = 90,
+        default_dataset: str = "ZEN",
+    ) -> ReputationProviderConfig:
+        value = reputation_raw.get(name, {})
+        if not isinstance(value, dict):
+            raise ValueError(f"reputation.{name} must be a TOML table")
+        dataset = str(value.get("dataset", default_dataset)).strip().upper() or default_dataset
+        if name == "spamhaus" and dataset not in {
+            "ZEN",
+            "SBL",
+            "XBL",
+            "PBL",
+            "SBL-XBL",
+            "AUTHBL",
+        }:
+            raise ValueError("reputation.spamhaus.dataset is not supported")
+        return ReputationProviderConfig(
+            enabled=bool(value.get("enabled", False)),
+            daily_query_limit=max(
+                1,
+                min(100000, int(value.get("daily_query_limit", default_limit))),
+            ),
+            max_age_days=max(1, min(365, int(value.get("max_age_days", default_max_age)))),
+            dataset=dataset,
+        )
 
     return AppConfig(
         sample_interval_seconds=max(2, int(app.get("sample_interval_seconds", 3))),
@@ -374,11 +501,14 @@ def load_config(path: str | Path) -> AppConfig:
         ),
         notifications=NotificationConfig(
             enabled=bool(notifications_raw.get("enabled", False)),
-            provider=str(notifications_raw.get("provider", "ntfy")).strip().lower(),
-            minimum_severity=str(notifications_raw.get("minimum_severity", "high")).strip().lower(),
+            provider=_notification_provider(notifications_raw.get("provider", "ntfy")),
+            minimum_severity=_notification_severity(notifications_raw.get("minimum_severity", "high")),
             cooldown_seconds=max(60, int(notifications_raw.get("cooldown_seconds", 900))),
             recovery_notifications=bool(notifications_raw.get("recovery_notifications", True)),
-            dashboard_url=str(notifications_raw.get("dashboard_url", "")).strip(),
+            dashboard_url=_https_or_http_url(
+                str(notifications_raw.get("dashboard_url", "")),
+                "notifications.dashboard_url",
+            ),
         ),
         identity=IdentityConfig(
             provider=str(identity_raw.get("provider", "Microsoft Entra ID")).strip()[:120],
@@ -389,6 +519,55 @@ def load_config(path: str | Path) -> AppConfig:
             access_label=str(identity_raw.get("access_label", "Assigned enterprise application user")).strip()[:240],
             session_lifetime=str(identity_raw.get("session_lifetime", "")).strip()[:120],
             session_refresh=str(identity_raw.get("session_refresh", "")).strip()[:120],
+        ),
+        reputation=ReputationConfig(
+            enabled=bool(reputation_raw.get("enabled", False)),
+            cache_seconds=max(
+                300,
+                min(604800, int(reputation_raw.get("cache_seconds", 86400))),
+            ),
+            error_cache_seconds=max(
+                60,
+                min(86400, int(reputation_raw.get("error_cache_seconds", 900))),
+            ),
+            lookup_timeout_seconds=max(
+                1.0,
+                min(
+                    20.0,
+                    float(reputation_raw.get("lookup_timeout_seconds", 5.0)),
+                ),
+            ),
+            worker_interval_seconds=max(
+                0.0,
+                min(
+                    60.0,
+                    float(reputation_raw.get("worker_interval_seconds", 1.0)),
+                ),
+            ),
+            queue_limit=max(
+                10,
+                min(10000, int(reputation_raw.get("queue_limit", 1000))),
+            ),
+            observation_retention_days=max(
+                1,
+                min(365, int(reputation_raw.get("observation_retention_days", 30))),
+            ),
+            provider_query_retention_days=max(
+                30,
+                min(365, int(reputation_raw.get("provider_query_retention_days", 30))),
+            ),
+            cleanup_interval_seconds=max(
+                300,
+                min(86400, int(reputation_raw.get("cleanup_interval_seconds", 3600))),
+            ),
+            cleanup_batch_size=max(
+                100,
+                min(10000, int(reputation_raw.get("cleanup_batch_size", 1000))),
+            ),
+            abuseipdb=reputation_provider("abuseipdb", default_limit=900, default_max_age=90),
+            greynoise=reputation_provider("greynoise", default_limit=250),
+            spamhaus=reputation_provider("spamhaus", default_limit=1000, default_dataset="ZEN"),
+            virustotal=reputation_provider("virustotal", default_limit=250),
         ),
     )
 
@@ -410,6 +589,7 @@ def load_secrets(path: str | Path) -> Secrets:
     ntfy_raw = raw.get("ntfy", {})
     linode_raw = raw.get("linode", {})
     plex_raw = raw.get("plex", {})
+    reputation_raw = raw.get("reputation", {})
     return Secrets(
         default_plex_token=str(plex_raw.get("token", "")).strip(),
         plex_tokens=tuple(tokens),
@@ -418,4 +598,10 @@ def load_secrets(path: str | Path) -> Secrets:
             token=str(ntfy_raw.get("token", "")).strip(),
         ),
         linode_api_token=str(linode_raw.get("api_token", "")).strip(),
+        reputation=ReputationSecrets(
+            abuseipdb_api_key=str(reputation_raw.get("abuseipdb_api_key", "")).strip(),
+            greynoise_api_key=str(reputation_raw.get("greynoise_api_key", "")).strip(),
+            spamhaus_dqs_key=str(reputation_raw.get("spamhaus_dqs_key", "")).strip(),
+            virustotal_api_key=str(reputation_raw.get("virustotal_api_key", "")).strip(),
+        ),
     )

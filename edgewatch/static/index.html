@@ -1,32 +1,49 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="portal-theme">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#07111f">
+  <meta name="theme-color" content="#101112">
+  <meta name="edgewatch-version" content="__EDGEWATCH_VERSION__">
+  <meta name="edgewatch-revision" content="__EDGEWATCH_REVISION__">
+  <meta name="edgewatch-build" content="__EDGEWATCH_BUILD__">
+  <meta name="edgewatch-asset-cache-key" content="__EDGEWATCH_ASSET_CACHE_KEY__">
   <title>EdgeWatch Command Center</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/vendor/maplibre-gl.css?v=5.24.0">
-  <link rel="stylesheet" href="/static/app.css?v=0.5.5">
+  <link rel="stylesheet" href="/static/app.css?v=__EDGEWATCH_ASSET_CACHE_KEY__&ui=5">
+  <link rel="stylesheet" href="/static/enhancements-0.5.6.css?v=__EDGEWATCH_ASSET_CACHE_KEY__&ui=5">
+  <link rel="stylesheet" href="/static/enhancements-0.5.7.css?v=__EDGEWATCH_ASSET_CACHE_KEY__&ui=5">
+  <link rel="stylesheet" href="/static/enhancements-0.5.8.css?v=__EDGEWATCH_ASSET_CACHE_KEY__&ui=5">
+  <link rel="stylesheet" href="/static/enhancements-0.5.9-r14.css?v=__EDGEWATCH_ASSET_CACHE_KEY__&ui=5">
   <script src="/static/vendor/maplibre-gl-csp.js?v=5.24.0" defer></script>
   <script src="/static/vendor/pmtiles.js?v=4.4.1" defer></script>
   <script src="/static/vendor/basemaps.js?v=5.7.2" defer></script>
-  <script src="/static/maplibre-edgewatch.js?v=0.5.5" defer></script>
-  <script src="/static/app.js?v=0.5.5" defer></script>
-</head>
+  <script src="/static/viewer-status-0.6.1-r1.js?v=__EDGEWATCH_ASSET_CACHE_KEY__" defer></script>
+  <script src="/static/maplibre-edgewatch.js?v=__EDGEWATCH_ASSET_CACHE_KEY__" defer></script>
+  <script src="/static/app.js?v=__EDGEWATCH_ASSET_CACHE_KEY__-ops-status1-records2-history1-layout1-sort2-score1-network1-transferperiod" defer></script>
+  <script src="/static/enhancements-0.5.6.js?v=__EDGEWATCH_ASSET_CACHE_KEY__" defer></script>
+  <script src="/static/enhancements-0.5.7.js?v=__EDGEWATCH_ASSET_CACHE_KEY__-touch-map6-reading3" defer></script>
+  <script src="/static/enhancements-0.5.8.js?v=__EDGEWATCH_ASSET_CACHE_KEY__" defer></script>
+  <script src="/static/enhancements-0.5.9-r14.js?v=__EDGEWATCH_ASSET_CACHE_KEY__-layout2" defer></script>
+  <link rel="stylesheet" href="/static/viewer-dashboard-0.6.1-r1.css?v=__EDGEWATCH_ASSET_CACHE_KEY__-layout2&ui=5">
+  <script src="/static/viewer-dashboard-0.6.1-r1.js?v=__EDGEWATCH_ASSET_CACHE_KEY__-connection-groups1-records2-reading1" defer></script>
+  <link rel="stylesheet" href="/static/central-dashboard-v1.css?ui=5">
+  <link rel="stylesheet" href="/static/central-overview-v5.css?ui=5">
+<link rel="stylesheet" href="/static/central-workspaces-v1.css?ui=5"><link rel="stylesheet" href="/static/ops-console-1.css?ui=6"><link rel="stylesheet" href="/static/inventory-v3.css?ui=listening4"><link rel="stylesheet" href="/static/portal-plum-v1.css?v=ops-status1-records2-services1-listening1-score2-mobile-activity-bandalign"><link rel="stylesheet" href="/static/arrify.css?v=bitratelabel1"><script src="/static/arrify.js?v=bandwidth2dp" defer></script></head>
 <body>
   <div class="ambient ambient-one"></div>
   <div class="ambient ambient-two"></div>
-  <div class="shell">
+  <div class="shell"><nav class="section-nav" aria-label="Dashboard sections"><a href="#overview">Overview</a><a href="#operationsOverview">Operations</a><a href="#streamingActivityPanel">Streaming</a><a href="#connection-map">Connections</a><a href="#edgeProtectionPanel">Protection</a><a href="#service-health">Services</a><a href="#security-events">Event history</a><a href="/releases">Release Monitor</a></nav><label class="view-selector">View <select id="workspaceView" aria-label="Dashboard view"></select></label>
     <header class="topbar">
       <div class="brand-wrap">
         <div class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 48 48"><path d="M24 3 43 12v12c0 11-7.7 18-19 21C12.7 42 5 35 5 24V12L24 3Z"/><path d="M14 26h6l3-10 5 17 3-7h4"/></svg>
         </div>
         <div>
-          <p class="eyebrow">PLEXEDGE INFRASTRUCTURE</p>
-          <h1>EdgeWatch <span>Command Center</span></h1>
+          <p class="eyebrow">EDGE MONITORING COMMAND CENTER</p>
+          <h1>EdgeWatch</h1>
         </div>
       </div>
       <div class="top-actions">
@@ -67,7 +84,20 @@
       </div>
     </header>
 
-    <section class="hero-grid">
+    <section id="overview" aria-label="Overview"><h2 class="overview-title">Overview</h2>
+<div id="ops-console" hidden>
+  <header class="ops-heading"><div><h2>Operational Status</h2><span id="ops-state">Awaiting telemetry</span></div><time id="ops-time"></time></header>
+  <div class="ops-readings">
+    <a class="ops-score" href="#current-findings"><span>Risk score</span><strong id="ops-score">—</strong><small>Lower is better</small></a>
+    <a href="#endpointList"><span>Endpoint checks</span><strong id="ops-checks">—</strong><small id="ops-latency"></small></a>
+    <a href="#streamingActivityPanel"><span>Plex playing</span><strong id="ops-streams">—</strong><small id="ops-servers"></small></a>
+    <a href="#arrifyPlayback"><span>Arrify listening</span><strong id="ops-listeners">—</strong><small id="ops-arrify-state">Awaiting playback data</small></a>
+    <a href="#current-findings"><span>Open findings</span><strong id="ops-findings">—</strong><small id="ops-risk"></small></a>
+  </div>
+
+<div class="ops-queue"><div><h3>Needs attention</h3><a href="#current-findings">Inspect findings →</a></div><ul id="ops-issues"></ul></div>
+  <div id="overview-media"><section id="overview-playback" hidden aria-label="Current playback"><h3><svg class="playback-heading-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>Now playing · Plex</h3><div class="playback-table-wrap"><table aria-label="Plex playback"><colgroup><col><col><col><col><col></colgroup><thead><tr><th scope="col"><button type="button">Title</button></th><th scope="col"><button type="button">User</button></th><th scope="col"><button type="button">Server</button></th><th scope="col"><button type="button">Mode</button></th><th scope="col"><button type="button">Bandwidth</button></th></tr></thead><tbody id="overview-playing-list"></tbody></table></div></section><section id="overview-listening" aria-label="Arrify listening activity" hidden><h3><svg class="playback-heading-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17V6l11-3v11M9 9l11-3"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="15" rx="3" ry="2.5"/></svg>Now listening · Arrify</h3><div class="playback-table-wrap"><table aria-label="Arrify listening"><colgroup><col><col><col><col><col></colgroup><thead><tr><th scope="col"><button type="button">Title</button></th><th scope="col"><button type="button">Listener</button></th><th scope="col"><button type="button">Artist / author</button></th><th scope="col"><button type="button">Device</button></th><th scope="col" title="Arrify audio sent across this listener’s devices, averaged over 10 seconds"><button type="button">Bandwidth</button></th></tr></thead><tbody id="overview-listening-list"></tbody></table></div></section></div>
+</div><div class="hero-grid">
       <article class="hero-card posture-card">
         <div class="card-label">Security posture</div>
         <div class="risk-wrap">
@@ -80,12 +110,13 @@
             <p id="postureDetail">Collector data will appear in a moment.</p>
           </div>
         </div>
+        <a class="review-findings" href="#current-findings">Review findings <span aria-hidden="true">→</span></a>
       </article>
 
       <article class="hero-card traffic-card">
         <div class="card-head traffic-card-head">
           <div>
-            <div class="card-label">Current network traffic</div>
+            <div class="card-label">Network throughput</div>
             <h2 id="interfaceName">eth0</h2>
             <small class="traffic-sample-note" id="trafficSampleNote">
               Latest approximately 5 second sample
@@ -117,7 +148,25 @@
           </div>
         </div>
 
-        <div
+        <div class="chart-wrap">
+          <canvas
+            id="trafficChart"
+            aria-label="Network traffic history chart"
+          ></canvas>
+        </div>
+        <small id="historyCoverage"></small>
+        <section class="monthly-transfer" aria-labelledby="transferTitle">
+          <h3 id="transferTitle">Monthly network transfer</h3>
+          <div class="transfer-values"><strong id="monthUsage">Awaiting usage</strong><span id="monthlyLimit"></span></div>
+          <div class="progress-track" aria-hidden="true"><div class="progress-fill" id="transferFill"></div></div>
+          <details id="transferData" hidden><summary>View usage data</summary><dl>
+            <dt>Consumed</dt><dd id="transferConsumed"></dd>
+            <dt>Allowance</dt><dd id="transferAllowance"></dd>
+            <dt>Remaining</dt><dd id="transferRemaining"></dd>
+          </dl></details>
+        <div id="racknerdIpAlignment" class="activity-footer" hidden></div>
+        </section>
+      <details class="traffic-breakdown"><summary>Compare traffic with Plex estimates</summary>        <div
           class="traffic-comparison"
           aria-label="Measured traffic compared with Plex estimates"
         >
@@ -140,26 +189,20 @@
           Remote-only Plex comparison. Measured traffic is averaged over 30 seconds; Plex reports an estimated stream bitrate.
         </small>
 
-        <div class="chart-wrap">
-          <canvas
-            id="trafficChart"
-            aria-label="Network traffic history chart"
-          ></canvas>
-        </div>
+</details>
       </article>
 
       <article class="hero-card activity-card">
-        <div class="card-label">Edge activity now</div>
+        <div class="card-label">Activity</div>
         <div class="activity-grid">
-          <div><strong id="streamHero">0</strong><span>active streams</span></div>
+          <a href="#streamingActivityPanel"><strong id="streamHero">0</strong><span>active streams</span></a>
           <div><strong id="peerHero">0</strong><span>public peers</span></div>
-          <div><strong id="findingHero">0</strong><span>findings</span></div>
+          <a href="#current-findings"><strong id="findingHero">0</strong><span>findings</span></a>
           <div><strong id="alertHero">Off</strong><span>push alerts</span></div>
         </div>
-        <div class="activity-footer"><span id="monthUsage">0 GB this month</span><span id="monthlyLimit">2 TB limit</span></div>
-        <div class="progress-track"><div class="progress-fill" id="transferFill"></div></div>
+
       </article>
-    </section>
+    </div></section>
 
     <section class="metric-strip" aria-label="System metrics">
       <article><span>CPU</span><strong id="cpuMetric">--</strong><div class="mini-meter"><i id="cpuMeter"></i></div></article>
@@ -173,10 +216,37 @@
     </section>
 
     <main class="dashboard-grid">
-      <section class="panel span-8 map-panel">
+      <section class="panel span-12 operations-overview-panel" id="operationsOverview">
+        <div class="panel-head">
+          <div><p class="eyebrow">OPERATIONS INTELLIGENCE</p><h2>Platform health</h2></div>
+          <span class="summary-badge" id="operationsSummary">Assessing</span>
+        </div>
+        <div class="operations-summary-grid" id="operationsSummaryGrid"></div>
+        <div class="operations-issues-head">
+          <h3>Items needing attention</h3>
+          <span class="summary-badge" id="operationsIssueCount">Checking</span>
+        </div>
+        <div class="operations-issue-list" id="operationsIssueList"></div>
+        <p class="operations-storage-note">Calculated from the current collector snapshot and configured dependency relationships. EdgeWatch 0.5.9 adds no new history, request retention, or polling.</p>
+      </section>
+      <section class="panel span-12 plex-panel" id="streamingActivityPanel" aria-labelledby="streamingActivityTitle">
+        <div class="panel-head">
+          <div><p class="eyebrow">PLEXEDGE LIVE</p><h2 id="streamingActivityTitle">Streaming Activity</h2></div>
+          <div class="badge-row"><span class="summary-badge" id="plexServerSummary">0/0 servers</span><span class="summary-badge" id="plexModeSummary">No streams</span></div>
+        </div>
+        <div class="stream-grid" id="streamGrid" aria-label="Currently playing content"></div>
+        <div class="stream-summary" id="streamSummary" aria-label="Streaming Activity statistics"></div>
+        <section id="arrifyPlayback" hidden aria-label="Arrify now playing"></section>
+        <section class="arrify-panel" aria-labelledby="arrifyTitle"><h2 id="arrifyTitle">Arrify activity</h2>
+          <p class="panel-subtitle">Backend health and recent web traffic · last 5 minutes</p>
+          <div id="arrifyInstances"></div>
+        </section>
+      </section>
+
+      <section id="connection-map" class="panel span-8 map-panel">
         <div class="panel-head map-panel-head">
-          <div><p class="eyebrow">NEAR REAL-TIME</p><h2>Where connections are coming from</h2></div>
-          <div class="map-head-actions">
+          <div><p class="eyebrow">NEAR REAL-TIME</p><h2>Connection map</h2><p class="panel-subtitle">Connection and protection state by approximate network location.</p></div>
+          <div class="map-head-actions"><button type="button" id="mapFullscreen" class="ghost-button" aria-controls="connection-map" aria-expanded="false">Full screen</button>
             <div class="segmented-control" id="mapModeControl" aria-label="Map view">
               <button type="button" class="active" data-map-mode="world" aria-pressed="true">World map</button>
               <button type="button" data-map-mode="topology" aria-pressed="false">Edge topology</button>
@@ -190,7 +260,8 @@
         </div>
         <div class="flow-metric-strip operational-metric-strip" aria-label="Current remote client activity">
             <button type="button" class="metric-list-card" id="remoteClientCard"><span>Remote clients</span><strong id="remoteClientCount">0</strong><small>View client list</small></button>
-            <button type="button" class="metric-list-card" id="remoteStreamCard" title="Public remote clients with active Plex playback"><span>Remote streams</span><strong id="streamingClientCount">0</strong><small>View stream clients</small></button>
+            <button type="button" class="metric-list-card" id="remoteStreamCard" title="Public remote clients with active Plex playback"><span>Remote streams</span><strong id="streamingClientCount">0</strong><small>View remote streams</small></button>
+            <button type="button" class="metric-list-card" id="localStreamCard" title="Plex playback remaining on the home network"><span>Local streams</span><strong id="localStreamingCount">0</strong><small>View local streams</small></button>
             <div><span>Admin</span><strong id="adminSessionCount">0</strong></div>
             <div><span>Services</span><strong id="serviceConnectionCount">0</strong></div>
             <div><span>Review</span><strong id="reviewConnectionCount">0</strong></div>
@@ -212,9 +283,9 @@
             id="connectionMapLibre"
             class="connection-maplibre hidden"
             role="region"
-            aria-label="Interactive map of active and recently observed public network connections"
+            aria-label="Interactive Connection map showing connection state and traffic direction"
           ></div>
-          <svg id="connectionMap" viewBox="0 0 1000 500" role="img" aria-label="World map of active and recently observed public network connections">
+          <svg id="connectionMap" viewBox="0 0 1000 500" role="img" aria-label="EdgeWatch Connections world map showing connection state and traffic direction">
             <defs>
               <radialGradient id="oceanGlow" cx="50%" cy="48%" r="70%"><stop offset="0" stop-color="#0b263d"/><stop offset="1" stop-color="#061321"/></radialGradient>
               <filter id="markerGlow"><feGaussianBlur stdDeviation="4" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
@@ -229,7 +300,12 @@
             <g id="mapMarkers"></g>
             <g id="mapLabels"></g>
           </svg>
-          <svg id="topologyMap" class="topology-map hidden" viewBox="0 0 1000 500" role="img" aria-label="EdgeWatch Caddy WireGuard and media service topology">
+          <div id="topologyTools" aria-label="Topology zoom">
+            <button type="button" data-scale="out" aria-label="Zoom out">−</button>
+            <button type="button" data-scale="reset">100%</button>
+            <button type="button" data-scale="in" aria-label="Zoom in">+</button>
+          </div><div id="topologyViewport" tabindex="0" aria-label="Scrollable dependency and route diagram">
+          <svg id="topologyMap" class="topology-map hidden" viewBox="0 0 1000 500" role="group" aria-label="EdgeWatch Caddy WireGuard and media service topology">
             <defs>
               <linearGradient id="topologyNodeFill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#102b43"/><stop offset="1" stop-color="#091a2c"/></linearGradient>
               <filter id="topologyGlow"><feGaussianBlur stdDeviation="5" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
@@ -239,56 +315,91 @@
             <g class="map-gridlines"><path d="M0 125H1000M0 250H1000M0 375H1000M250 0V500M500 0V500M750 0V500"/></g>
             <g id="topologyLinks"></g>
             <g id="topologyNodes"></g>
-          </svg>
+          </svg></div>
           <div class="map-empty" id="mapEmpty">Install the local GeoLite2 databases to place public IPs on the world map.</div>
-          <div class="map-legend" id="mapLegend">
-            <span><i class="legend-dot origin"></i>EdgeWatch VPS</span>
-            <span><i class="legend-dot inbound"></i>Inbound</span>
-            <span><i class="legend-dot outbound"></i>Outbound</span>
-            <span><i class="legend-dot mixed"></i>Mixed</span>
-            <span><i class="legend-dot recent"></i>Recently ended</span>
+          <div class="map-legend viewer-map-legend" id="mapLegend" aria-label="Connection map legend">
+            <div class="viewer-legend-group" aria-label="Connection state colors">
+              <strong>Connection state</strong>
+              <span><i class="viewer-state-swatch known"></i>Known</span>
+              <span><i class="viewer-state-swatch administration"></i>Administration</span>
+              <span><i class="viewer-state-swatch review"></i>Review</span>
+              <span><i class="viewer-state-swatch suspicious"></i>Suspicious</span>
+              <span><i class="viewer-state-swatch blocked"></i>Blocked</span>
+            </div>
+            <div class="viewer-legend-group" aria-label="Connection route style">
+              <strong>Map route</strong>
+              <span><i class="viewer-direction-line fixed-route"></i>Cyan dashed connection</span>
+              <span>Direction remains available in cards and details.</span>
+            </div>
           </div>
         </div>
         <p class="map-note" id="mapNote">Basemap boundaries are bundled locally. Locations are approximate network registration areas, not physical addresses.</p>
+      <div id="topologyInventory" aria-label="Configured endpoints"></div>
       </section>
 
       <section class="panel span-4 flow-panel">
         <div class="panel-head flow-panel-head">
-          <div><p class="eyebrow">FLOW INTELLIGENCE</p><h2 id="flowTitle">Who is connected now</h2></div>
-          <span class="summary-badge" id="flowSummary">Current</span>
+          <div>
+            <p class="eyebrow">CONNECTION INTELLIGENCE</p>
+            <div class="viewer-title-row">
+              <h2 id="flowTitle">EdgeWatch Connections</h2>
+              <button type="button" class="viewer-info-button" id="connectionsInfoButton" aria-label="Explain EdgeWatch Connections" aria-expanded="false" aria-controls="connectionsInfoText">i</button>
+            </div>
+            <p class="panel-subtitle">Live clients and services currently connected through this EdgeWatch node.</p>
+            <p class="viewer-info-text" id="connectionsInfoText" hidden>EdgeWatch groups active connections by remote client and monitored service. Colors indicate connection or protection state. Direction remains available in each card and detail view.</p>
+          </div>
+          <span class="summary-badge" id="flowSummary">Loading EdgeWatch Connections</span>
         </div>
         <div class="segmented-control flow-kind-control" id="flowKindControl" aria-label="Flow category">
           <button type="button" class="active" data-flow-kind="public" aria-pressed="true">Remote</button>
           <button type="button" data-flow-kind="internal" aria-pressed="false">Internal</button>
         </div>
         <p class="flow-context" id="flowContext"></p>
-        <div class="flow-list" id="flowList"></div>
+        <div class="flow-list viewer-connection-list" id="flowList" aria-live="polite" aria-label="EdgeWatch Connections"></div>
       </section>
 
-      <section class="panel span-12 plex-panel">
+
+      <section class="panel span-6 viewer-protection-panel" id="edgeProtectionPanel">
         <div class="panel-head">
-          <div><p class="eyebrow">PLEXEDGE LIVE</p><h2>Streaming activity</h2></div>
-          <div class="badge-row"><span class="summary-badge" id="plexServerSummary">0/0 servers</span><span class="summary-badge" id="plexModeSummary">No streams</span></div>
+          <div><h2>Edge Protection</h2></div>
+          <span class="summary-badge" id="edgeProtectionStatus">Loading</span>
         </div>
-        <div class="stream-summary" id="streamSummary"></div>
-        <div class="stream-grid" id="streamGrid"></div>
+        <div class="viewer-protection-grid" id="edgeProtectionSummary"></div>
+        <section id="protectionRecords" aria-label="Protection metric details" hidden></section>
       </section>
 
-      <section class="panel span-7">
+      <div class="protection-layout">
+        <div class="protection-stack">
+      <section class="panel viewer-activity-panel" id="recentProtectionPanel">
+        <div class="panel-head">
+          <div><p class="eyebrow">SIGNIFICANT EVENTS</p><h2>Recent Protection Activity</h2><p class="panel-subtitle">Grouped actions and decisions, excluding routine lookup and collection noise.</p></div>
+          <span class="summary-badge" id="recentProtectionCount">Loading</span>
+        </div>
+        <div class="viewer-activity-list" id="recentProtectionActivity" aria-live="polite"></div>
+        <button type="button" class="ghost-button viewer-more-button" id="protectionActivityMore" hidden>View more</button>
+      </section>
+
+      <section class="panel" id="current-findings">
+        <div class="panel-head"><div><p class="eyebrow">SECURITY</p><h2>Findings and actions</h2></div><span class="summary-badge" id="findingSummary">0 active</span></div>
+        <div class="insight-list" id="insightList"></div>
+        <details class="traffic-breakdown"><summary id="scanBlockSummary">Automatic scan blocks</summary>
+          <div id="scanBlockList"></div>
+        </details>
+      </section>
+
+        </div>
+      <section class="panel">
         <div class="panel-head"><div><p class="eyebrow">DEFENSE IN DEPTH</p><h2>Protection layers</h2></div><span class="summary-badge" id="protectionSummary">Assessing</span></div>
         <div class="control-grid" id="controlGrid"></div>
       </section>
 
-      <section class="panel span-5">
-        <div class="panel-head"><div><p class="eyebrow">SECURITY</p><h2>Findings and actions</h2></div><span class="summary-badge" id="findingSummary">0 active</span></div>
-        <div class="insight-list" id="insightList"></div>
-      </section>
-
-      <section class="panel span-7">
+      </div>
+      <section id="service-health" class="panel span-7">
         <div class="panel-head"><div><p class="eyebrow">OPERATIONS</p><h2>Service and path health</h2></div><span class="summary-badge" id="serviceSummary">Checking</span></div>
-        <div class="service-grid" id="serviceGrid"></div>
+        <div class="health-columns"><div><div class="service-grid" id="serviceGrid"></div></div><div>
         <div class="subsection-title"><span>Endpoint and TLS checks</span><span id="endpointSummary"></span></div>
         <div class="endpoint-list" id="endpointList"></div>
+        </div></div>
       </section>
 
       <section class="panel span-5">
@@ -307,10 +418,7 @@
         <div class="listener-list" id="listenerTable"></div>
       </section>
 
-      <section class="panel span-4">
-        <div class="panel-head"><div><p class="eyebrow">CLOUD EDGE</p><h2>Linode firewall</h2></div><span class="summary-badge" id="linodeSummary">Optional</span></div>
-        <div id="linodeCard"></div>
-      </section>
+
 
       <section class="panel span-12 acknowledged-panel" id="acknowledgedPanel" hidden>
         <div class="panel-head">
@@ -321,13 +429,13 @@
         <div class="acknowledged-list" id="acknowledgedList"></div>
       </section>
 
-      <section class="panel span-12 event-panel">
+      <section id="security-events" class="panel span-12 event-panel">
         <div class="panel-head"><div><p class="eyebrow">TIMELINE</p><h2>Recent security events</h2></div><span class="summary-badge" id="lastUpdated">Waiting for data</span></div>
         <div class="event-list" id="eventList"></div>
       </section>
     </main>
 
-    <footer><span>EdgeWatch 0.5.5</span><span>Protected dashboard with audited controls and verified connection context</span><span id="footerStatus">Collector status unknown</span></footer>
+    <footer><span>EdgeWatch __EDGEWATCH_BUILD__</span><span>Protected dashboard with audited controls and verified connection context</span><span id="footerStatus">Collector status unknown</span></footer>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

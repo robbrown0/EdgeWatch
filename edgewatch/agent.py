@@ -4,12 +4,17 @@ import argparse
 import logging
 import os
 import signal
+import sqlite3
 import time
 
 from .collector import Collector, event_from_insight
 from .config import load_config, load_secrets
+from .connection_engine import ConnectionIntelligenceEngine
 from .control import ControlStorage
+from .flow_storage import FlowStorage
 from .notifications import NotificationManager
+from .protection import ProtectionStorage
+from .reputation import ReputationEngine, ReputationProbe, ReputationStorage
 from .storage import Storage, atomic_write_json
 
 LOG = logging.getLogger("edgewatch.agent")
@@ -98,7 +103,42 @@ def run(config_path: str, once: bool = False) -> int:
     storage.initialize()
     control = ControlStorage(config.data_dir / "control" / "edgewatch-control.db")
     control.initialize()
-    collector = Collector(config, secrets=secrets)
+    protection = ProtectionStorage(config.data_dir / "control" / "protection.db", firewall_enabled=False)
+    try:
+        protection.initialize()
+    except (OSError, sqlite3.Error) as exc:
+        raise RuntimeError(f"Protection storage initialization failed: {exc}") from exc
+    collector = Collector(config, secrets=secrets, protection_storage=protection)
+    flow_storage: FlowStorage | None = None
+    connection_engine: ConnectionIntelligenceEngine | None = None
+    try:
+        flow_storage = FlowStorage(config.data_dir / "control" / "connections.db")
+        flow_storage.initialize()
+        connection_engine = ConnectionIntelligenceEngine(
+            config,
+            flow_storage,
+            collector.geoip,
+            collector.command_runner,
+        )
+    except (OSError, sqlite3.Error, ValueError):
+        LOG.exception(
+            "Connection intelligence initialization failed; primary collection will continue"
+        )
+    reputation_probe: ReputationProbe | None = None
+    try:
+        reputation_storage = ReputationStorage(
+            config.data_dir / "control" / "reputation.db"
+        )
+        reputation_engine = ReputationEngine(
+            config.reputation,
+            secrets.reputation,
+            reputation_storage,
+        )
+        reputation_probe = ReputationProbe(reputation_engine)
+    except (OSError, sqlite3.Error, ValueError):
+        LOG.exception(
+            "Reputation probe initialization failed; collection will continue without enrichment"
+        )
     notifier = NotificationManager(config.notifications, secrets.ntfy, storage)
     prune_at = 0.0
     last_history_at = 0.0
@@ -114,6 +154,28 @@ def run(config_path: str, once: bool = False) -> int:
         started = time.monotonic()
         try:
             snapshot, sample = collector.collect()
+            if connection_engine is not None:
+                try:
+                    connection_engine.collect(snapshot, now=int(sample["ts"]))
+                except (OSError, sqlite3.Error, ValueError, RuntimeError):
+                    LOG.exception(
+                        "Connection intelligence collection failed; primary collection will continue"
+                    )
+                    snapshot.setdefault("network", {}).setdefault(
+                        "connection_intelligence",
+                        {
+                            "model_version": "edgewatch.connection.v1",
+                            "collection_ok": False,
+                            "error": "Connection intelligence collection failed",
+                        },
+                    )
+            if reputation_probe is not None:
+                try:
+                    reputation_probe.observe_snapshot(snapshot, now=int(sample["ts"]))
+                except (OSError, sqlite3.Error, ValueError):
+                    LOG.exception(
+                        "Reputation observation failed; primary collection will continue"
+                    )
             day = str(sample["day"])
             interface = str(sample["interface"])
             batch = traffic_batches.setdefault((day, interface), [0, 0])
@@ -148,7 +210,7 @@ def run(config_path: str, once: bool = False) -> int:
                 or "local_estimate"
             )
 
-            if transfer_source == "linode_account_api":
+            if transfer_source in {"linode_account_api", "racknerd_api"}:
                 used_gb = float(
                     snapshot["network"].get(
                         "monthly_transfer_used_gb"
@@ -238,6 +300,8 @@ def run(config_path: str, once: bool = False) -> int:
             if time.monotonic() >= prune_at:
                 storage.prune(config.retention_days)
                 control.prune(config.retention_days)
+                if flow_storage is not None:
+                    flow_storage.prune(config.retention_days, now=now_epoch)
                 prune_at = time.monotonic() + 21600
 
             LOG.info(
@@ -255,9 +319,14 @@ def run(config_path: str, once: bool = False) -> int:
             break
         sleep_for = max(0.1, config.sample_interval_seconds - (time.monotonic() - started))
         end = time.monotonic() + sleep_for
-        while not STOP and time.monotonic() < end:
-            time.sleep(min(0.25, end - time.monotonic()))
+        while not STOP:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.25, remaining))
 
+    if reputation_probe is not None:
+        reputation_probe.close()
     collector.geoip.close()
     return 0
 

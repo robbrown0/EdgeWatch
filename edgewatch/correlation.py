@@ -120,7 +120,7 @@ def annotate_connection_profiles(
             row["connection_profile"] = profile.to_dict()
             if profile.confidence == "confirmed":
                 confirmed += 1
-                if profile.device_name and not row.get("display_name"):
+                if profile.device_name:
                     row["display_name"] = profile.device_name
             else:
                 unknown += 1

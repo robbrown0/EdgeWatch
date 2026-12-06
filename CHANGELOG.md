@@ -1,4 +1,119 @@
+## 0.6.1 R9 — complete public distribution, 2026-12-06
+
+- Reconciled deployed R9 application and subsequent deployed dashboard/integration fixes with GitHub.
+- Added a fresh-server Ubuntu installer, full source/archive packaging, exact-build acceptance, required sockets, and first-install failure cleanup.
+- Removed embedded deployment names and optional upstream addresses; integrations require explicit configuration.
+- Added integration/privacy/package coverage and clean Ubuntu 22.04/24.04 installation and failure-cleanup release gates.
+- Updated installation, release and usage documentation and product website.
+
 # Changelog
+
+## 0.6.1 R1
+
+- Added EdgeWatch Connections and Viewer-safe connection intelligence.
+- Synchronized map, card, marker, badge, detail, activity, and legend state styling.
+- Separated connection direction from status color.
+- Added read-only Edge Protection and Recent Protection Activity.
+- Centralized build metadata and static asset cache identity.
+- Preserved R6 Intelligent Blocking behavior and configuration without new enforcement logic.
+
+## 0.5.9 R12 - 2026-07-15
+
+### Added
+
+- Passive IP reputation probe for public addresses already observed by EdgeWatch
+- Administration configuration for AbuseIPDB, GreyNoise, Spamhaus, and VirusTotal
+- Manual saved-configuration reputation query tool
+- Dedicated reputation database and explainable `edgewatch-reputation-v1` score
+- Provider cache, error cache, local daily request limits, and a bounded background queue
+
+### Changed
+
+- Revision-specific assets, build metadata, health metadata, manifests, and tests now report R12
+- The agent records observed public IPs and enriches only missing or stale provider results
+- Provider request accounting is pruned to keep the rate-limit ledger bounded
+
+### Security
+
+- Reputation remains observation-only and disabled by default
+- No main-dashboard reputation display is added
+- No reputation result can create or influence an IP block in R12
+- Provider credentials remain in the protected secrets file and are never returned in normal Administration status
+- Fixed HTTPS provider endpoints, response-size limits, timeouts, cache controls, and local request limits constrain external lookups
+
+## 0.5.9 R11 - 2026-07-14
+
+### Added
+
+- Production-shaped regression coverage for multiline private-site TOML and multiple public and tunnel URL checks
+- Browser acceptance coverage for popup-free credential reveal and full-value click selection
+- Installer migration and rollback coverage for the temporary Caddy-log systemd drop-in
+
+### Changed
+
+- Consolidated the R10 fixed3 package and all post-installation corrections into one immutable R11 release
+- Integrated `/var/log/caddy` into the primary hardened administration unit
+- Stored credential display now uses a full-width read-only selectable field
+- Landing hostname changes now update the matching EdgeWatch public URL check
+
+### Fixed
+
+- Caddy validation failing inside the hardened administration sandbox when file logging was configured
+- Multiline TOML array normalization leaving orphaned lines and producing invalid configuration
+- The existing EdgeWatch public URL check continuing to monitor the old landing hostname
+- Redundant confirmation popup before revealing an already authorized stored credential
+- Difficult full-value selection on touch and tablet browsers
+
+### Security
+
+- Credential reveal remains administrator-only, audited, allow-listed, read-only, and automatically remasked
+- The privileged helper receives only the additional Caddy log-directory write path required for validation
+- Unit, configuration, and service changes retain atomic backup, validation, health checking, and rollback
+
+## 0.5.9 - 2026-07-13
+
+### Added
+
+- Microsoft Entra application-role enforcement for `EdgeWatch.Admin` and `EdgeWatch.Viewer`
+- Admin-only settings console for the private site overlay and write-only credential replacement
+- Socket-activated privileged helper with validation, backup, health verification, and rollback
+- Role display in account and active-session details
+- Explicit local-stream metric and local-client drill-down
+- Full-page Administration and Protection Center workspaces with responsive navigation
+- Credential vault with masked stored-value metadata and local replacement-value visibility controls
+- Read-only nftables preflight through the privileged administration socket
+
+### Fixed
+
+- Topology node text escaping node boundaries
+- Inconsistent technical evidence labels and boolean values
+- Linode Cloud Firewall checks reporting API status 500 on Linodes whose firewall is attached through a Linode Interface
+- Manual and automatic IP blocks failing because the hardened administration helper excluded `AF_NETLINK`
+
+### Security
+
+- Default Access, missing roles, and unknown roles are denied
+- At the original 0.5.9 release, existing secrets were not returned to the browser. R10 adds explicit, audited, administrator-only reveal with automatic re-masking.
+- Administrative APIs are enforced server-side and remain unavailable to viewers
+
+## 0.5.7 - 2026-07-13
+
+### Added
+
+- Live operations summary for platform status, user impact, active threat patterns, and capacity
+- Dependency-aware operational checks with impact and suggested actions
+- Collector-generated live dependency topology with clickable node details
+- Explicit current-snapshot-only and no-new-storage contract
+
+### Changed
+
+- Topology status now comes from the collector rather than being reconstructed only in the browser
+- Release validation now requires operations intelligence in the fresh 0.5.7 snapshot
+- Upgrade preflight now runs tests and application imports as the unprivileged service account
+
+### Storage boundary
+
+- No new database tables, request history, raw log retention, or polling frequency
 
 ## 0.5.5 - 2026-07-13
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,7 +9,8 @@ from unittest.mock import patch
 
 from edgewatch.collector import Collector
 from edgewatch.config import AppConfig, GeoIPConfig, NotificationConfig, TopologyService
-from edgewatch.parsers import NetworkCounters
+from edgewatch.parsers import NetworkCounters, SocketFlow
+from edgewatch.reputation import observations_from_snapshot
 
 
 class FakeGeoIP:
@@ -151,6 +153,7 @@ class CollectorContractTests(unittest.TestCase):
                     "/proc/stat": "cpu  100 0 100 800 0 0 0 0 0 0\n",
                     "/proc/meminfo": "MemTotal: 1000000 kB\nMemAvailable: 750000 kB\n",
                     "/proc/uptime": "3600.00 0.00\n",
+                    "/etc/haproxy/haproxy.cfg": "",
                 }
                 return values[path]
 
@@ -178,7 +181,7 @@ class CollectorContractTests(unittest.TestCase):
                 collector = ContractCollector(config, geoip_resolver=FakeGeoIP())
                 snapshot, sample = collector.collect()
 
-            self.assertEqual(snapshot["version"], "0.5.5")
+            self.assertEqual(snapshot["version"], "0.6.1")
             self.assertEqual(snapshot["system"]["hostname"], "linoleum")
             self.assertEqual(snapshot["network"]["interface"], "eth0")
             self.assertEqual(snapshot["network"]["connections"]["established"], 2)
@@ -193,6 +196,85 @@ class CollectorContractTests(unittest.TestCase):
             self.assertEqual(sample["plex_streams"], 1)
             self.assertEqual(sample["public_peers"], 1)
             self.assertIsInstance(sample["risk_score"], int)
+
+    def test_missing_or_unreadable_optional_haproxy_config_is_not_fatal(self):
+        collector = object.__new__(Collector)
+        for error in (FileNotFoundError(), PermissionError()):
+            with self.subTest(error=type(error).__name__), patch("edgewatch.collector._read_text", side_effect=error):
+                self.assertEqual(collector._tcp_proxy_paths(), [])
+
+    def test_failed_listener_scan_keeps_socket_direction_unknown(self):
+        collector = object.__new__(Collector)
+        collector.config = SimpleNamespace(
+            allowed_public_tcp_ports=(),
+            allowed_public_udp_ports=(),
+            peer_aliases=(),
+            flow_recent_seconds=180,
+        )
+        collector.command_runner = lambda _args, _timeout: (1, "", "listener scan failed")
+        collector.service_port_names = {443: "HTTPS"}
+        collector.geoip = SimpleNamespace(lookup=lambda _ip: {})
+        collector.connection_first_seen = {}
+        collector.connection_last_seen = {}
+        collector.recent_public_peers = {}
+        collector.enforcement_events = []
+        collector.scan_findings = []
+        collector.arrify_activity = {}
+        collector.last_caddy_activity = {}
+        collector.last_caddy_activity_at = 0.0
+        collector._caddy_activity = lambda _now: {}
+        collector._public_interface_ips = lambda: []
+        collector._protection_state = lambda _activities, _now: ([], {"active_blocks": [], "blocks": [], "audit": [], "available": True})
+
+        listeners, unexpected = collector._listeners()
+        self.assertEqual(listeners, [])
+        self.assertEqual(unexpected, [])
+        self.assertFalse(collector.listener_scan_available)
+
+        flow = SocketFlow(
+            local_host="203.0.113.10",
+            local_port=40123,
+            remote_host="8.8.8.8",
+            remote_port=443,
+            process="python",
+            protocol="tcp",
+        )
+        with patch("edgewatch.collector.parse_ss_connections", return_value=[flow]):
+            connections = collector._connections([], 1770000000)
+
+        peer = connections["public_peers"][0]
+        self.assertEqual(peer["direction"], "unknown")
+        self.assertEqual(peer["unknown"], 1)
+        self.assertEqual(peer["connection_samples"][0]["direction"], "unknown")
+        observations = observations_from_snapshot(
+            {"ts": 1770000000, "network": {"connections": connections}}
+        )
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(observations[0].direction, "unknown")
+        self.assertFalse(observations[0].eligibility()[1])
+
+    def test_protection_storage_failure_does_not_abort_collection_cycle(self):
+        class BrokenProtection:
+            def process_activities(self, _activities, _now, *, block_callback=None):
+                _ = block_callback
+                raise sqlite3.IntegrityError("simulated protection history conflict")
+
+            def status(self, _now):
+                raise AssertionError("status should not run after process failure")
+
+        collector = object.__new__(Collector)
+        collector.protection = BrokenProtection()
+        collector.protection_blocker = lambda _request: {}
+        collector.protection_available = True
+        collector.protection_error = ""
+
+        actions, status = collector._protection_state([], 1234)
+
+        self.assertEqual(actions, [])
+        self.assertFalse(status["available"])
+        self.assertIn("simulated protection history conflict", status["error"])
+        self.assertTrue(collector.protection_available)
+
 
 
 if __name__ == "__main__":

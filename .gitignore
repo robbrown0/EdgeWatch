@@ -21,6 +21,7 @@ htmlcov/
 *.sqlite
 *.sqlite3
 secrets.toml
+!deploy/secrets.toml
 !secrets.toml.example
 site.toml
 !deploy/site.toml
@@ -49,6 +50,3 @@ Thumbs.db
 .vscode/
 *.swp
 *~
-
-# Local site-specific configuration
-deploy/site.toml

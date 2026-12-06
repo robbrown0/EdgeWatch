@@ -14,6 +14,8 @@ from http.server import (
 from typing import Any
 from urllib.parse import urlsplit
 
+from .auth import auth_context
+
 HOST = "127.0.0.1"
 PORT = 8766
 ACTIVE_WINDOW_SECONDS = 300
@@ -110,7 +112,7 @@ def device_and_browser(
 class MonitorUsersHandler(
     BaseHTTPRequestHandler
 ):
-    server_version = "EdgeWatchMonitorUsers/1.0"
+    server_version = "EdgeWatchMonitorUsers/1.1"
     protocol_version = "HTTP/1.1"
 
     def log_message(
@@ -150,44 +152,37 @@ class MonitorUsersHandler(
 
     def authenticated_identity(
         self,
-    ) -> tuple[str, str] | None:
-        preferred = clean(
-            self.headers.get(
-                "X-Auth-Request-Preferred-Username"
-            )
-        )
-
-        email = clean(
-            self.headers.get(
-                "X-Auth-Request-Email"
-            )
-        )
+    ) -> tuple[str, str, str] | None:
+        try:
+            context = auth_context({key.lower(): value for key, value in self.headers.items()})
+        except (ValueError, PermissionError):
+            return None
 
         user = clean(
             self.headers.get(
                 "X-Auth-Request-User"
             )
         )
-
-        identity = (
-            email
-            or preferred
-            or user
-        )
-
-        if not identity:
-            return None
-
-        name_source = (
-            user
-            if user and "@" not in user
-            else identity
-        )
+        name_source = user if user and "@" not in user else context.actor
 
         return (
-            bounded(identity.lower(), 254),
+            bounded(context.actor.lower(), 254),
             bounded(display_name(name_source), 80),
+            context.role,
         )
+
+    def authentication_failure(self) -> tuple[int, str]:
+        has_identity = any(
+            clean(self.headers.get(name))
+            for name in (
+                "X-Auth-Request-Email",
+                "X-Auth-Request-Preferred-Username",
+                "X-Auth-Request-User",
+            )
+        )
+        if has_identity:
+            return 403, "assigned EdgeWatch.Admin or EdgeWatch.Viewer role required"
+        return 401, "authenticated identity missing"
 
     def public_address(self) -> str:
         forwarded = clean(
@@ -214,7 +209,7 @@ class MonitorUsersHandler(
         if identity is None:
             return False
 
-        email, name = identity
+        email, name, role = identity
         now = time.time()
 
         user_agent = bounded(
@@ -267,6 +262,7 @@ class MonitorUsersHandler(
                 "email": email,
                 "device": device,
                 "browser": browser,
+                "role": role,
                 "first_seen_epoch": first_seen,
                 "last_seen_epoch": now,
             }
@@ -339,6 +335,9 @@ class MonitorUsersHandler(
                     "browser":
                         value["browser"],
 
+                    "role":
+                        value.get("role", ""),
+
                     "first_seen":
                         utc_iso(first_seen),
 
@@ -397,6 +396,10 @@ class MonitorUsersHandler(
             path
             == "/api/v1/monitor-users"
         ):
+            if self.authenticated_identity() is None:
+                status, error = self.authentication_failure()
+                self.send_json(status, {"error": error})
+                return
             self.send_json(
                 200,
                 self.current_roster(),
@@ -425,13 +428,8 @@ class MonitorUsersHandler(
             return
 
         if not self.register_heartbeat():
-            self.send_json(
-                401,
-                {
-                    "error":
-                        "authenticated identity missing"
-                },
-            )
+            status, error = self.authentication_failure()
+            self.send_json(status, {"error": error})
             return
 
         self.send_json(

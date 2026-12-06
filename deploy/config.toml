@@ -32,14 +32,14 @@ session_refresh = ""
 primary_interface = "eth0"
 monthly_transfer_gb = 2000
 services = [
-  "caddy",
-  "wg-quick@wg0",
   "ssh",
   "edgewatch-agent",
   "edgewatch-web",
   "edgewatch-monitor-users",
+  "edgewatch-admin.socket",
+  "edgewatch-attribution.socket",
 ]
-wireguard_interfaces = ["wg0"]
+wireguard_interfaces = []
 peer_stale_seconds = 180
 flow_recent_seconds = 60
 expected_public_hostnames = []
@@ -73,3 +73,34 @@ minimum_severity = "high"
 cooldown_seconds = 900
 recovery_notifications = true
 dashboard_url = ""
+
+[reputation]
+# Passive enrichment only. R14 records provenance and never uses reputation data for blocking.
+enabled = false
+cache_seconds = 86400
+error_cache_seconds = 900
+lookup_timeout_seconds = 5
+worker_interval_seconds = 1
+queue_limit = 1000
+observation_retention_days = 30
+provider_query_retention_days = 30
+cleanup_interval_seconds = 3600
+cleanup_batch_size = 1000
+
+[reputation.abuseipdb]
+enabled = false
+daily_query_limit = 900
+max_age_days = 90
+
+[reputation.greynoise]
+enabled = false
+daily_query_limit = 250
+
+[reputation.spamhaus]
+enabled = false
+daily_query_limit = 1000
+dataset = "ZEN"
+
+[reputation.virustotal]
+enabled = false
+daily_query_limit = 250

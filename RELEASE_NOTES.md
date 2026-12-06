@@ -1,39 +1,23 @@
-# EdgeWatch 0.5.5 release notes
+# EdgeWatch 0.6.1 R9 — complete server distribution
 
-Release date: 2026-07-13
+This release reconciles GitHub with the running **0.6.1 R9** command center. Earlier GitHub releases stopped at 0.5.5; the former product website offered a 0.5.9 R11 delta. Neither represented the deployed application.
 
-## Connection identity foundation
+## Current application
 
-EdgeWatch now correlates recent Plex requests observed by Caddy with active Plex sessions using the stable Plex client identifier.  A connection is marked confirmed only when one request identifier matches exactly one active session.  IP addresses, usernames, and device labels alone never establish identity.
+- Connection Intelligence: stable flow identity and lifecycle, process/service evidence, optional conntrack attribution, device aliases, and conservative confirmed/unknown identity handling.
+- Viewer-safe connection cards and details, stable local-map routes, operations and service health, media/streaming activity, endpoint/TLS checks, and transfer accounting.
+- Entra Viewer/Admin roles, Administration and Protection Center, acknowledgement controls, passive reputation evidence, and configurable protection modes.
+- R9 stabilization: bounded keyset pagination (25 default, 50 maximum), shared 2 MiB admin-response handling, additive merging only for monitored services and expected hostnames, and architecture health based on explicit/fresh evidence.
+- Deployed dashboard and inventory refinements and optional Arrify/release-monitor integration. Private upstream addresses and personal display-name overrides were removed from the public distribution; optional integrations are disabled until configured.
 
-Confirmed profiles may include:
+## New full installer
 
-- authenticated Plex account name and account identifier
-- Plex player or device name
-- stable client identifier
-- the evidence used to make the match
+The package contains complete application source and runtime/browser assets. A new Ubuntu 22.04 or 24.04 server does not need R7 or any compact upgrade package. The installer provisions dependencies, installs admin and attribution sockets, validates exact build/collector/role health, and cleans up a failed initial activation. It does not overwrite an existing deployment or modify an existing identity-provider/proxy configuration.
 
-Ambiguous, duplicate, missing, and unmatched identifiers remain explicitly unknown.
+Install using [INSTALL.md](INSTALL.md), including checksum verification and the required authenticated HTTPS setup. The large PMTiles archive and GeoIP databases remain separately supplied optional assets.
 
-## Plex session metadata
+## Scope and compatibility
 
-The collector now retains safe Plex session identifiers required for correlation:
+Application identity remains `0.6.1 R9` / `0.6.1-r9`, matching the deployed build. This is a complete distribution of the reconciled deployed source, not a claim that the old compact R9 artifact was a clean installer. Existing-server upgrades require separate qualification; see [UPGRADE.md](UPGRADE.md). Public Entra sign-in and integration acceptance remain deployment-specific.
 
-- `Player.machineIdentifier`
-- `Player.playbackId`
-- `Player.playbackSessionId`
-- Plex user identifier
-
-Tokens, cookies, and credentials are not added to snapshots.
-
-## Dashboard enhancements
-
-Remote connection cards and the connection detail drawer now surface confirmed Plex account context.  The drawer distinguishes confirmed identity from an observed but unmatched client identifier and explains why no account is asserted when evidence is insufficient.
-
-## Installer and validation
-
-The installer now includes Node.js because frontend behavior tests execute JavaScript during pre-activation validation.  The release carries the prior map route persistence correction, remote Plex traffic reconciliation, Entra metadata display, private site overlay, and rollback behavior from 0.5.4.
-
-## Upgrade behavior
-
-The installer preserves and backs up existing configuration, private site metadata, secrets, databases, acknowledgement state, and the local PMTiles archive.  Activation failures restore the previous release and service configuration.
+See [TEST_REPORT.md](TEST_REPORT.md) for validation evidence and [LICENSE](LICENSE) for source-available usage terms.

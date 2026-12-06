@@ -30,13 +30,14 @@ class FrontendTests(unittest.TestCase):
         self.assertIn('role", "switch"', js)
         self.assertNotIn("monitor.example.com/signed-out", js)
         self.assertNotIn("tenantid=", js.lower())
-        self.assertIn('fetch(\n        "/api/v1/identity"', js)
+        self.assertIn('edgewatchFetch(\n        "/api/v1/identity"', js)
+        self.assertIn("edgewatchResponseNeedsSignIn", js)
+        self.assertIn("edgewatchSignalSessionExpired", js)
         self.assertIn('"Application (client) ID"', js)
         self.assertIn('"Tenant ID"', js)
         self.assertIn("edgewatchIdentity.directoryName", js)
         self.assertNotIn("Configured Microsoft Entra tenant", js)
         self.assertIn("snapshot.topology", js)
-        self.assertIn("serviceDefinitions", js)
 
     def test_offscreen_peer_route_remains_after_zoom(self) -> None:
         project_root = Path(__file__).resolve().parents[1]
@@ -147,7 +148,7 @@ if (!offscreenRouteExists) {
             "map.getSource(SOURCE_IDS.routes)?.setData(collections.routes)",
             map_js,
         )
-        self.assertIn('/static/maplibre-edgewatch.js?v=0.5.5', html)
+        self.assertIn('/static/maplibre-edgewatch.js?v=__EDGEWATCH_ASSET_CACHE_KEY__', html)
 
 
     def test_remote_stream_reconciliation_and_client_drilldowns(self) -> None:

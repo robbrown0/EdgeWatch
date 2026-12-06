@@ -1,12 +1,26 @@
 "use strict";
 
 (function attachEdgeWatchMapLibre(global) {
-  const SOURCE_IDS = {
+  const SOURCE_IDS = Object.freeze({
     routes: "edgewatch-routes",
     accuracy: "edgewatch-accuracy",
     peers: "edgewatch-peers",
     origin: "edgewatch-origin",
-  };
+  });
+
+  const MAP_CONTRACT = Object.freeze({
+    routeLayerId: "edgewatch-routes",
+    routeColor: "#22d3ee",
+    routeWidth: 2,
+    routeDashArray: Object.freeze([6, 4]),
+    accuracyFillLayerId: "edgewatch-accuracy-fill",
+    accuracyLineLayerId: "edgewatch-accuracy-line",
+    accuracyMaxRadiusKm: 1000,
+    peerRadius: 7,
+    clusterRadius: 11,
+    originRingRadius: 13,
+    originRadius: 7,
+  });
 
   const EMPTY_COLLECTION = {
     type: "FeatureCollection",
@@ -20,10 +34,12 @@
   let loaded = false;
   let failed = false;
   let active = false;
-  let lastSignature = "";
+  let cameraInitialized = false;
   let lastRouteSignature = "";
   let routeUpdatePending = false;
   let currentPeers = new Map();
+  let currentPeersByConnectionId = new Map();
+  let selectedConnectionId = "";
   let currentOrigin = null;
   let currentCallbacks = {};
   let resizeObserver = null;
@@ -130,35 +146,26 @@
       );
   }
 
-  function directionColorExpression() {
-    return [
-      "match",
-      ["get", "direction"],
-      "inbound", "#38bdf8",
-      "outbound", "#818cf8",
-      "mixed", "#fbbf24",
-      "#94a3b8",
-    ];
-  }
-
   function categoryColorExpression() {
-    return [
-      "match",
-      ["get", "category"],
-      "streaming", "#22c55e",
-      "admin", "#38bdf8",
-      "service", "#a78bfa",
-      "known", "#f59e0b",
-      "review", "#fb7185",
-      directionColorExpression(),
+    return global.EdgeWatchViewerStatus?.colorExpression?.("category") || [
+      "match", ["get", "category"],
+      "blocked", "#dc2626",
+      "malicious", "#ef4444",
+      "suspicious", "#f97316",
+      "review", "#f59e0b",
+      "administration", "#38bdf8",
+      "known", "#34d399",
+      "recently_ended", "#64748b",
+      "#94a3b8",
     ];
   }
 
   function opacityExpression(activeOpacity, recentOpacity) {
     return [
       "case",
-      ["==", ["get", "active"], true],
-      activeOpacity,
+      ["==", ["get", "selected"], true], 1,
+      ["==", ["get", "dimmed"], true], Math.min(0.2, recentOpacity),
+      ["==", ["get", "active"], true], activeOpacity,
       recentOpacity,
     ];
   }
@@ -250,8 +257,12 @@
         type: "Feature",
         properties: {
           ip: clustered ? key : ip,
+          connectionId: clustered ? "" : String(properties.connectionId || ""),
+          category: clustered ? String(properties.clusterCategory || "unknown") : String(properties.category || "unknown"),
           direction,
           active,
+          selected: clustered ? false : booleanProperty(properties.selected, false),
+          dimmed: clustered ? Boolean(selectedConnectionId) : booleanProperty(properties.dimmed, false),
           connections,
           clustered,
           pointCount: clustered
@@ -312,6 +323,9 @@
         endpoint[0] ?? null,
         endpoint[1] ?? null,
         String(properties.direction || ""),
+        String(properties.category || ""),
+        String(properties.connectionId || ""),
+        properties.selected === true,
         finiteNumber(properties.connections, 0),
         properties.active === true,
       ];
@@ -378,6 +392,12 @@
               "+",
               ["case", ["==", ["get", "direction"], "mixed"], 1, 0],
             ],
+            blockedCount: ["+", ["case", ["==", ["get", "category"], "blocked"], 1, 0]],
+            maliciousCount: ["+", ["case", ["==", ["get", "category"], "malicious"], 1, 0]],
+            suspiciousCount: ["+", ["case", ["==", ["get", "category"], "suspicious"], 1, 0]],
+            reviewCount: ["+", ["case", ["==", ["get", "category"], "review"], 1, 0]],
+            administrationCount: ["+", ["case", ["==", ["get", "category"], "administration"], 1, 0]],
+            knownCount: ["+", ["case", ["==", ["get", "category"], "known"], 1, 0]],
           },
         },
         [SOURCE_IDS.origin]: {
@@ -388,45 +408,40 @@
       layers: [
         ...baseLayers,
         {
-          id: "edgewatch-accuracy-fill",
+          id: MAP_CONTRACT.accuracyFillLayerId,
           type: "fill",
           source: SOURCE_IDS.accuracy,
           paint: {
-            "fill-color": directionColorExpression(),
+            "fill-color": categoryColorExpression(),
             "fill-opacity": opacityExpression(0.07, 0.035),
           },
         },
         {
-          id: "edgewatch-accuracy-line",
+          id: MAP_CONTRACT.accuracyLineLayerId,
           type: "line",
           source: SOURCE_IDS.accuracy,
           paint: {
-            "line-color": directionColorExpression(),
+            "line-color": categoryColorExpression(),
             "line-width": 1,
             "line-opacity": opacityExpression(0.32, 0.16),
             "line-dasharray": [3, 3],
           },
         },
         {
-          id: "edgewatch-routes-line",
+          id: MAP_CONTRACT.routeLayerId,
           type: "line",
           source: SOURCE_IDS.routes,
-          layout: {
-            "line-cap": "round",
-            "line-join": "round",
-          },
+          layout: { "line-cap": "round", "line-join": "round" },
           paint: {
-            "line-color": directionColorExpression(),
-            "line-width": [
-              "interpolate",
-              ["linear"],
-              ["get", "connections"],
-              1, 1.5,
-              5, 2.8,
-              20, 4.5,
+            "line-color": MAP_CONTRACT.routeColor,
+            "line-width": MAP_CONTRACT.routeWidth,
+            "line-opacity": [
+              "case",
+              ["==", ["get", "dimmed"], true], 0.24,
+              ["==", ["get", "active"], true], 0.76,
+              0.32,
             ],
-            "line-opacity": opacityExpression(0.68, 0.22),
-            "line-dasharray": [3, 3],
+            "line-dasharray": MAP_CONTRACT.routeDashArray,
           },
         },
         {
@@ -436,19 +451,16 @@
           filter: ["has", "point_count"],
           paint: {
             "circle-color": [
-              "step",
-              ["get", "point_count"],
-              "#38bdf8",
-              4, "#818cf8",
-              8, "#a78bfa",
+              "case",
+              [">", ["get", "blockedCount"], 0], "#dc2626",
+              [">", ["get", "maliciousCount"], 0], "#ef4444",
+              [">", ["get", "suspiciousCount"], 0], "#f97316",
+              [">", ["get", "reviewCount"], 0], "#f59e0b",
+              [">", ["get", "administrationCount"], 0], "#38bdf8",
+              [">", ["get", "knownCount"], 0], "#34d399",
+              "#94a3b8",
             ],
-            "circle-radius": [
-              "step",
-              ["get", "point_count"],
-              18,
-              4, 22,
-              8, 27,
-            ],
+            "circle-radius": MAP_CONTRACT.clusterRadius,
             "circle-stroke-color": "rgba(255,255,255,0.9)",
             "circle-stroke-width": 2,
             "circle-opacity": 0.92,
@@ -474,15 +486,8 @@
           source: SOURCE_IDS.peers,
           filter: ["!", ["has", "point_count"]],
           paint: {
-            "circle-color": directionColorExpression(),
-            "circle-radius": [
-              "interpolate",
-              ["linear"],
-              ["get", "connections"],
-              1, 7,
-              5, 10,
-              20, 14,
-            ],
+            "circle-color": categoryColorExpression(),
+            "circle-radius": MAP_CONTRACT.peerRadius,
             "circle-opacity": opacityExpression(0.96, 0.46),
             "circle-stroke-color": "rgba(255,255,255,0.94)",
             "circle-stroke-width": 1.7,
@@ -519,7 +524,7 @@
           source: SOURCE_IDS.origin,
           paint: {
             "circle-color": "rgba(52,211,153,0.06)",
-            "circle-radius": 18,
+            "circle-radius": MAP_CONTRACT.originRingRadius,
             "circle-stroke-color": "rgba(52,211,153,0.75)",
             "circle-stroke-width": 2,
           },
@@ -530,7 +535,7 @@
           source: SOURCE_IDS.origin,
           paint: {
             "circle-color": "#34d399",
-            "circle-radius": 8,
+            "circle-radius": MAP_CONTRACT.originRadius,
             "circle-stroke-color": "#ecfdf5",
             "circle-stroke-width": 2,
           },
@@ -658,7 +663,8 @@
     const openPeer = (event) => {
       const feature = event.features?.[0];
       const ip = String(feature?.properties?.ip || "");
-      const peer = currentPeers.get(ip);
+      const connectionId = String(feature?.properties?.connectionId || "");
+      const peer = currentPeersByConnectionId.get(connectionId) || currentPeers.get(ip);
       if (peer && typeof currentCallbacks.onPeer === "function") {
         currentCallbacks.onPeer(peer);
       }
@@ -666,6 +672,7 @@
 
     map.on("click", "edgewatch-peer-points", openPeer);
     map.on("click", "edgewatch-peer-labels", openPeer);
+    map.on("click", MAP_CONTRACT.routeLayerId, openPeer);
 
     const openOrigin = () => {
       if (
@@ -686,6 +693,7 @@
       "edgewatch-peer-labels",
       "edgewatch-origin-point",
       "edgewatch-origin-label",
+      MAP_CONTRACT.routeLayerId,
     ]) {
       setInteractiveCursor(layerId);
     }
@@ -864,7 +872,7 @@
 
         if (currentOrigin || currentPeers.size) {
           updateSources();
-          fit(false);
+          if (!cameraInitialized) fit(false);
         }
 
         return true;
@@ -904,6 +912,7 @@
     return initPromise;
   }
 
+
   function destinationPoint(longitude, latitude, bearingDegrees, distanceKm) {
     const earthRadiusKm = 6371.0088;
     const angularDistance = distanceKm / earthRadiusKm;
@@ -931,7 +940,7 @@
     const longitude = finiteNumber(peer.longitude, NaN);
     const latitude = finiteNumber(peer.latitude, NaN);
     const radiusKm = Math.min(
-      1000,
+      MAP_CONTRACT.accuracyMaxRadiusKm,
       Math.max(0, finiteNumber(peer.accuracyRadiusKm, 0))
     );
 
@@ -952,9 +961,11 @@
     return {
       type: "Feature",
       properties: {
-        ip: peer.ip,
-        category: peer.category,
-        direction: peer.direction,
+        ip: String(peer.ip || ""),
+        connectionId: String(peer.connectionId || ""),
+        category: String(peer.category || "unknown"),
+        direction: String(peer.direction || (peer.active === false ? "recently_ended" : "mixed")),
+        dimmed: Boolean(selectedConnectionId) && String(peer.connectionId || "") !== selectedConnectionId,
         active: peer.active !== false,
         radiusKm,
       },
@@ -991,10 +1002,13 @@
       id: index + 1,
       properties: {
         ip: String(peer.ip || ""),
+        connectionId: String(peer.connectionId || ""),
         displayName: String(peer.displayName || peer.ip || "Connection"),
         detail: String(peer.detail || ""),
-        direction: String(peer.direction || "outbound"),
-        category: String(peer.category || "review"),
+        direction: String(peer.direction || (peer.active === false ? "recently_ended" : "mixed")),
+        category: String(peer.category || "unknown"),
+        selected: String(peer.connectionId || "") === selectedConnectionId,
+        dimmed: Boolean(selectedConnectionId) && String(peer.connectionId || "") !== selectedConnectionId,
         active: peer.active !== false,
         connections: Math.max(1, finiteNumber(peer.connections, 1)),
         showLabel: labeled.has(String(peer.ip)),
@@ -1016,7 +1030,11 @@
           id: index + 1,
           properties: {
             ip: String(peer.ip || ""),
-            direction: String(peer.direction || "outbound"),
+            connectionId: String(peer.connectionId || ""),
+            direction: String(peer.direction || (peer.active === false ? "recently_ended" : "mixed")),
+            category: String(peer.category || "unknown"),
+            selected: String(peer.connectionId || "") === selectedConnectionId,
+            dimmed: Boolean(selectedConnectionId) && String(peer.connectionId || "") !== selectedConnectionId,
             active: peer.active !== false,
             connections: Math.max(1, finiteNumber(peer.connections, 1)),
           },
@@ -1169,21 +1187,6 @@
     }
   }
 
-  function signature(payload) {
-    const origin = payload.origin;
-    const peers = Array.isArray(payload.peers) ? payload.peers : [];
-    return [
-      origin
-        ? `${origin.ip || "origin"}:${origin.longitude}:${origin.latitude}`
-        : "",
-      ...peers
-        .map((peer) =>
-          `${peer.ip}:${peer.longitude}:${peer.latitude}:${peer.active !== false}`
-        )
-        .sort(),
-    ].join("|");
-  }
-
   function fit(force = false) {
     if (!map || !loaded) return;
 
@@ -1200,6 +1203,7 @@
         zoom: 7,
         duration: force ? 400 : 0,
       });
+      cameraInitialized = true;
       return;
     }
 
@@ -1214,6 +1218,7 @@
       duration: force ? 450 : 0,
       linear: true,
     });
+    cameraInitialized = true;
   }
 
   async function render(payload, callbacks = {}) {
@@ -1223,15 +1228,15 @@
     if (!initialized || failed || !map) return false;
 
     currentOrigin = payload.origin || null;
-    currentPeers = new Map(
-      (Array.isArray(payload.peers) ? payload.peers : [])
-        .map((peer) => [String(peer.ip || ""), peer])
+    const payloadPeers = Array.isArray(payload.peers) ? payload.peers : [];
+    currentPeers = new Map(payloadPeers.map((peer) => [String(peer.ip || ""), peer]));
+    currentPeersByConnectionId = new Map(
+      payloadPeers.filter((peer) => peer.connectionId).map((peer) => [String(peer.connectionId), peer])
     );
+    const requestedSelection = payloadPeers.find((peer) => peer.selected)?.connectionId;
+    if (requestedSelection) selectedConnectionId = String(requestedSelection);
+    if (selectedConnectionId && !currentPeersByConnectionId.has(selectedConnectionId)) selectedConnectionId = "";
     currentCallbacks = callbacks;
-
-    const nextSignature = signature(payload);
-    const changed = nextSignature !== lastSignature;
-    lastSignature = nextSignature;
 
     updateSources();
 
@@ -1240,8 +1245,22 @@
     active = true;
     map.resize();
 
-    if (loaded && changed) fit(false);
+    // Normal snapshot refreshes update data in place and preserve camera state.
+    if (loaded && !cameraInitialized) fit(false);
     return true;
+  }
+
+  function select(connectionId, _options = {}) {
+    const normalized = String(connectionId || "");
+    if (normalized && !currentPeersByConnectionId.has(normalized)) return false;
+    selectedConnectionId = normalized;
+    updateSources();
+    return true;
+  }
+
+  function clearSelection() {
+    selectedConnectionId = "";
+    updateSources();
   }
 
   function show() {
@@ -1265,6 +1284,7 @@
     map = null;
     loaded = false;
     active = false;
+    cameraInitialized = false;
     routeUpdatePending = false;
     lastRouteSignature = "";
     if (protocol) {
@@ -1283,6 +1303,8 @@
     isActive: () => active,
     isReady: () => loaded && !failed,
     render,
+    select,
+    clearSelection,
     show,
     hide,
     fit,
@@ -1298,7 +1320,14 @@
       failed,
       loaded,
       active,
+      cameraInitialized,
       lastError,
+      sourceIds: Object.values(SOURCE_IDS),
+      routeLayerId: MAP_CONTRACT.routeLayerId,
+      mapContract: {
+        ...MAP_CONTRACT,
+        routeDashArray: [...MAP_CONTRACT.routeDashArray],
+      },
 
       libraries: {
         maplibre: Boolean(
@@ -1325,15 +1354,18 @@
       validCoordinate,
       destinationPoint,
       accuracyPolygon,
+      createStyle,
       featureCollections,
-      signature,
       booleanProperty,
       clusterDirection,
       visibleRouteFeatures,
       routeInputFeatures,
       routeSignature,
+      categoryColorExpression,
       clusterExpansionZoom,
       clusterLeaves,
+      sourceIds: SOURCE_IDS,
+      mapContract: MAP_CONTRACT,
     },
   };
 })(window);

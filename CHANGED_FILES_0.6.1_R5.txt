@@ -1,0 +1,33 @@
+EdgeWatch 0.6.1 R5 changed-file inventory
+
+Production identity and code
+BUILD_METADATA.json
+REVISION
+edgewatch/build.py
+
+Dashboard UI and ownership
+edgewatch/static/app.css
+edgewatch/static/app.js
+edgewatch/static/index.html
+edgewatch/static/maplibre-edgewatch.js
+edgewatch/static/viewer-dashboard-0.6.1-r1.css
+edgewatch/static/viewer-dashboard-0.6.1-r1.js
+
+Release tests installed with the immutable release
+tests/browser_r5_acceptance.py
+tests/maplibre_refresh_harness.js
+tests/test_r5_ui_contract.py
+tests/test_release_identity_060.py
+tests/test_viewer_061.py
+tests/test_viewer_frontend_061.py
+tests/test_web_viewer_061.py
+
+Release documentation
+ACCEPTANCE_MATRIX_0.6.1_R5.md
+BASELINE_PROVENANCE_0.6.1_R2.md
+CHANGED_FILES_0.6.1_R5.txt
+INSTALL_0.6.1_R5.md
+RELEASE_NOTES_0.6.1_R5.md
+ROLLBACK_0.6.1_R5.md
+TEST_REPORT_0.6.1_R5.md
+UAT_CHECKLIST_0.6.1_R5.md

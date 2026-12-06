@@ -1,0 +1,37 @@
+[Unit]
+Description=EdgeWatch privileged administration request
+Documentation=file:/opt/edgewatch/current/README.md
+After=edgewatch-agent.service edgewatch-web.service
+
+[Service]
+Type=exec
+User=root
+Group=root
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory=/opt/edgewatch/current
+ExecStart=/opt/edgewatch/current/venv/bin/python -m edgewatch.admin_helper --config /etc/edgewatch/config.toml
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=120s
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ReadOnlyPaths=/opt/edgewatch
+ReadWritePaths=/etc/edgewatch -/etc/caddy -/etc/oauth2-proxy /var/backups/edgewatch /var/lib/edgewatch/control -/var/log/caddy /run

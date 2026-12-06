@@ -17,7 +17,11 @@ ACCEPTED_SSH_RE = re.compile(
     r"Accepted (?:password|publickey) for (?P<user>\S+) from (?P<ip>[0-9a-fA-F:.]+)"
 )
 WILDCARD_BINDS = {"*", str(ipaddress.IPv4Address(0)), str(ipaddress.IPv6Address(0))}
-PROCESS_RE = re.compile(r'\("(?P<name>[^"]+)",pid=(?P<pid>\d+)')
+PROCESS_RE = re.compile(r'\("(?P<name>[^"]+)",pid=(?P<pid>\d+)(?:,fd=(?P<fd>\d+))?')
+UID_RE = re.compile(r'(?:^|\s)uid:(?P<uid>\d+)(?:\s|$)')
+INODE_RE = re.compile(r'(?:^|\s)ino:(?P<inode>\d+)(?:\s|$)')
+SOCKET_RE = re.compile(r'(?:^|\s)sk:(?P<socket>[0-9a-fA-F]+)(?:\s|$)')
+CGROUP_RE = re.compile(r'(?:^|\s)cgroup:(?P<cgroup>\S+)')
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,20 @@ class SocketFlow:
     remote_port: int
     process: str = ""
     pid: int | None = None
+    protocol: str = "tcp"
+    fd: int | None = None
+    uid: int | None = None
+    inode: int | None = None
+    socket_cookie: str = ""
+    cgroup: str = ""
+    netns: str = ""
+    process_start_time: int | None = None
+    username: str = ""
+    executable: str = ""
+    systemd_unit: str = ""
+    container_runtime: str = ""
+    container_id: str = ""
+    container_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -157,11 +175,17 @@ def _endpoint_tokens(parts: list[str]) -> list[tuple[str, int]]:
     return endpoints
 
 
-def _process_from_line(line: str) -> tuple[str, int | None]:
+def _process_from_line(line: str) -> tuple[str, int | None, int | None]:
     match = PROCESS_RE.search(line)
     if not match:
-        return "", None
-    return match.group("name")[:80], int(match.group("pid"))
+        return "", None, None
+    fd = int(match.group("fd")) if match.group("fd") else None
+    return match.group("name")[:80], int(match.group("pid")), fd
+
+
+def _integer_match(pattern: re.Pattern[str], line: str) -> int | None:
+    match = pattern.search(line)
+    return int(match.group(1)) if match else None
 
 
 def is_public_bind(host: str) -> bool:
@@ -185,7 +209,7 @@ def parse_ss_listeners(text: str) -> list[Listener]:
             continue
         host, port = endpoints[0]
         protocol = parts[0].lower() if parts and parts[0].lower().startswith(("tcp", "udp")) else "tcp"
-        process, pid = _process_from_line(line)
+        process, pid, _fd = _process_from_line(line)
         listeners.append(
             Listener(
                 protocol=protocol,
@@ -202,10 +226,15 @@ def parse_ss_listeners(text: str) -> list[Listener]:
 def parse_ss_connections(text: str) -> list[SocketFlow]:
     flows: list[SocketFlow] = []
     for line in text.splitlines():
-        endpoints = _endpoint_tokens(line.split())
+        parts = line.split()
+        endpoints = _endpoint_tokens(parts)
         if len(endpoints) < 2:
             continue
-        process, pid = _process_from_line(line)
+        process, pid, fd = _process_from_line(line)
+        uid_match = UID_RE.search(line)
+        inode_match = INODE_RE.search(line)
+        socket_match = SOCKET_RE.search(line)
+        cgroup_match = CGROUP_RE.search(line)
         flows.append(
             SocketFlow(
                 local_host=endpoints[0][0],
@@ -214,6 +243,12 @@ def parse_ss_connections(text: str) -> list[SocketFlow]:
                 remote_port=endpoints[1][1],
                 process=process,
                 pid=pid,
+                protocol=(parts[0].lower() if parts and parts[0].lower().startswith(("tcp", "udp")) else "tcp"),
+                fd=fd,
+                uid=int(uid_match.group("uid")) if uid_match else None,
+                inode=int(inode_match.group("inode")) if inode_match else None,
+                socket_cookie=socket_match.group("socket").lower() if socket_match else "",
+                cgroup=cgroup_match.group("cgroup")[:512] if cgroup_match else "",
             )
         )
     return flows

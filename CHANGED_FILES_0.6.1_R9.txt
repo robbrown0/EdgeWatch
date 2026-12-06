@@ -1,0 +1,37 @@
+EdgeWatch 0.6.1 R9 changed-file summary
+
+Package and installer:
+- patch_release.py
+- r9_installer_support.py
+- BASELINE_R7_REQUIRED.sha256
+- install.sh
+- verify.sh
+- rollback.sh
+- cleanup-old-releases.sh
+- tests/run_all.sh
+- tests/run_upgrade_simulations.py
+- tests/test_package_contract.py
+- tests/test_r9_support.py
+
+Payload runtime:
+- BUILD_METADATA.json
+- REVISION
+- edgewatch/build.py
+- edgewatch/admin_client.py
+- edgewatch/web.py
+- edgewatch/admin_helper.py
+- edgewatch/flow_storage.py
+- deploy/config.toml
+- deploy/edgewatch-attribution.socket
+- deploy/edgewatch-attribution@.service
+
+Payload tests and documentation:
+- tests/test_r9_stabilization.py
+- existing R7 regression tests updated for R9 identity where required
+- all R9 release documentation listed in the package manifest
+
+Inherited installed R7 files patched transactionally during upgrade:
+- edgewatch/config.py
+- edgewatch/operations.py
+
+No database, secrets, site overlay, or user data file is shipped in the payload.
