@@ -3,6 +3,10 @@ set -Eeuo pipefail
 
 CURRENT="/opt/edgewatch/current"
 CONFIG="/etc/edgewatch/config.toml"
+# Stock Ubuntu 22.04 uses the release-local Node provisioned for frontend tests.
+if [[ -x "$CURRENT/tools/node/bin/node" ]]; then
+  export PATH="$CURRENT/tools/node/bin:$PATH"
+fi
 command_name="${1:-status}"
 
 case "$command_name" in

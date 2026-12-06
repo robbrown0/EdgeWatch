@@ -67,6 +67,8 @@ jobs:
           sudo env PATH=/usr/sbin:/usr/bin:/sbin:/bin bash scripts/install.sh
           sudo env PYTHONPATH=/opt/edgewatch/current /opt/edgewatch/current/venv/bin/python /opt/edgewatch/current/scripts/verify-install.py
           sudo -u edgewatch env PYTHONPATH=/opt/edgewatch/current /opt/edgewatch/current/venv/bin/python /opt/edgewatch/current/scripts/check-admin-socket.py
+          sudo bash /opt/edgewatch/current/scripts/edgewatch-ctl.sh test
+          sudo bash -c 'cd /opt/edgewatch/current && sha256sum --quiet -c MANIFEST.sha256'
           if sudo bash scripts/install.sh; then
             echo 'Installer incorrectly overwrote existing deployment' >&2
             exit 1

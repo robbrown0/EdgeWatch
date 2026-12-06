@@ -94,8 +94,9 @@ install -d -o root -g edgewatch -m 0750 "$RELEASE_DIR"
 RELEASE_CREATED=1
 log 'Preparing the complete immutable application tree'
 # Copy only the release payload, never local Git, environments or runtime state.
+if [[ -d "$ROOT_DIR/.github" ]]; then cp -a "$ROOT_DIR/.github" "$RELEASE_DIR/"; fi
 for item in edgewatch deploy scripts tests licenses docs; do cp -a "$ROOT_DIR/$item" "$RELEASE_DIR/"; done
-find "$ROOT_DIR" -maxdepth 1 -type f \( -name '*.md' -o -name '*.txt' -o -name '*.toml' -o -name 'VERSION' -o -name 'REVISION' -o -name 'LICENSE' -o -name 'requirements.lock' -o -name 'BUILD_METADATA.json' -o -name '*MANIFEST.sha256' \) -exec cp -t "$RELEASE_DIR" {} +
+find "$ROOT_DIR" -maxdepth 1 -type f \( -name '*.md' -o -name '*.txt' -o -name '*.toml' -o -name 'VERSION' -o -name 'REVISION' -o -name 'LICENSE' -o -name '.gitignore' -o -name 'requirements.lock' -o -name 'BUILD_METADATA.json' -o -name '*MANIFEST.sha256' \) -exec cp -t "$RELEASE_DIR" {} +
 find "$RELEASE_DIR" -type d -name __pycache__ -prune -exec rm -rf {} +
 find "$RELEASE_DIR" -type d -exec chmod 0750 {} +
 find "$RELEASE_DIR" -type f -exec chmod 0640 {} +
