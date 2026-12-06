@@ -2,14 +2,14 @@
 
 Static, six-page website for https://www.edgewatch.cc:
 
-- `/` — introduction and explorable example workspace
-- `/product/` — monitoring coverage and integrations
+- `/` — introduction and a real application capture
+- `/product/` — real application screenshots, monitoring coverage, and integrations
 - `/security/` — access, privilege boundaries, and limitations
 - `/install/` — full-server setup and existing-installation guidance
 - `/releases/` — current and earlier public releases
 - `/contact/` — the existing contact service
 
-Edit the page copy and shared layout in `build.py`, then run `python3 website/build.py`. Styles, interaction code, brand mark, fonts, and social artwork live in `assets/`. The fonts are self-hosted; their OFL licenses are included. No framework, dependency installation, or runtime build is required.
+Edit the page copy and shared layout in `build.py`, then run `python3 website/build.py`. Styles, interaction code, brand mark, fonts, and social artwork live in `assets/`. The site uses the live app’s charcoal, peach, and violet palette with system typography. Capture provenance and redaction guidance are in `assets/app-captures/README.md`. Legacy font assets and their OFL licenses remain available for cached pages. No framework, dependency installation, or runtime build is required.
 
 Serve `website/` with a static server for local review. Test contact behavior by intercepting `/api/v1/contact`; automated UI checks must not send real mail.
 
