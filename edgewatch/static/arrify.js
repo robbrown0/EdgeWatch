@@ -35,6 +35,12 @@
       .slice(seconds >= 3600 ? 0 : 1).map((v,i) => i ? String(v).padStart(2,"0") : String(v)).join(":");
   };
   const listenerName = s => s.display_name;
+  const deviceLabel = s => {
+    const device = String(s.device || "").trim().toLowerCase();
+    if (["arrify ios", "ios app"].includes(device)) return "iOS App";
+    if (["iphone", "ipad", "android", "mac", "windows", "browser", "web"].includes(device)) return "Web";
+    return "Unknown";
+  };
   function render() {
     if (window.edgewatchWhileReading) return window.edgewatchWhileReading(renderSessions);
     renderSessions();
@@ -51,7 +57,7 @@
       : "Playback source " + state;
     if (listening) {
       renderPlaybackTable(listening, playing.map(s => [
-        s.title || "Untitled audio", listenerName(s) || "Unknown user", s.creator, s.device, s.bandwidth_bps
+        s.title || "Untitled audio", listenerName(s) || "Unknown user", s.creator, deviceLabel(s), s.bandwidth_bps
       ]), 4, formatBandwidth);
       listening.closest("section").hidden = playing.length === 0;
     }
@@ -104,7 +110,7 @@
       const footer = el("div", "", "plex-art-footer");
       const listener = listenerName(s) || "Unknown listener";
       const viewer = el("div", "", "plex-art-user-copy");
-      viewer.append(el("strong", listener), el("span", [s.device, s.output].filter(Boolean).join(" → ")));
+      viewer.append(el("strong", listener), el("span", [deviceLabel(s), s.output].filter(Boolean).join(" → ")));
       const address = el("small", s.client_ip || "IP unavailable");
       address.title = "Playback-reporting device IP address";
       viewer.append(address);
