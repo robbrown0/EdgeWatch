@@ -121,7 +121,7 @@ class Playback:
                 "session_id", "title", "creator", "album", "media_type", "device", "output", "state")}
             for key in ("client_ip", "client_ip_source", "encoding", "encoding_source",
                         "bitrate_kbps", "bitrate_source", "bandwidth_bps", "bandwidth_bytes",
-                        "bandwidth_window_seconds", "bandwidth_scope"):
+                        "bandwidth_window_seconds", "bandwidth_scope", "client_type"):
                 row[key] = item.get(key)
             user = item["user"]
             row.update(user_id=user["id"], display_name=user.get("display_name") or user.get("username") or "Listener",

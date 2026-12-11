@@ -35,6 +35,18 @@ class ArrifyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.load(music))[0]["state"], "buffering")
         self.assertEqual(await self.load(), [])
 
+    async def test_client_type_is_preserved_without_guessing_from_hardware(self):
+        native = session(1, "music", "playing")
+        web = session(2, "music", "playing")
+        legacy = session(3, "music", "playing")
+        for item in (native, web, legacy):
+            item["device"] = "iPad"
+        native["client_type"] = "ios"
+        web["client_type"] = "web"
+        rows = await self.load(native, web, legacy)
+        self.assertEqual([row["client_type"] for row in rows], ["ios", "web", None])
+        self.assertEqual([row["device"] for row in rows], ["iPad"] * 3)
+
     async def test_expiry_and_backoff(self):
         await self.load(session(1, "music", "playing"))
         self.get.side_effect = UpstreamError(429, 40)
