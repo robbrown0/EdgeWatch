@@ -61,8 +61,14 @@ url = "https://media-a.example.com/identity"
 timeout_seconds = 4
 tls_verify = true
 expected_status_min = 200
-expected_status_max = 499
+expected_status_max = 200
 certificate_warn_days = 21
+
+# Require the initial failure plus three retries before reporting an outage.
+failure_retries = 3
+retry_delay_seconds = 2
+follow_redirects = false
+response_contains = "machineIdentifier="
 
 [[url_checks]]
 name = "Media Node A tunnel"

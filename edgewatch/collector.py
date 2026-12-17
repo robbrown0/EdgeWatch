@@ -29,6 +29,7 @@ from . import __version__
 from .admin_client import AdminHelperError, request_admin_helper
 from .config import AppConfig, Secrets, URLCheck
 from .correlation import annotate_connection_profiles
+from .endpoint_checks import EndpointChecks
 from .geoip import GeoIPResolver
 from .linode import fetch_linode_firewall, fetch_linode_transfer
 from .operations import build_operations
@@ -235,6 +236,11 @@ def _tls_certificate(hostname: str, port: int, timeout: float, verify: bool) -> 
         }
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _safe_url_check(check: URLCheck) -> dict[str, object]:
     parsed = urllib.parse.urlparse(check.url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
@@ -277,20 +283,27 @@ def _safe_url_check(check: URLCheck) -> dict[str, object]:
     started = time.monotonic()
     try:
         # The URL scheme is explicitly restricted to HTTP or HTTPS above.
-        with urllib.request.urlopen(  # nosec B310
-            request, timeout=check.timeout_seconds, context=context
-        ) as response:
+        if check.follow_redirects:
+            response_context = urllib.request.urlopen(  # nosec B310
+                request, timeout=check.timeout_seconds, context=context
+            )
+        else:
+            opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=context))
+            response_context = opener.open(request, timeout=check.timeout_seconds)
+        with response_context as response:
             status = int(response.status)
-            response.read(4096)
+            body = response.read(4096)
         latency_ms = round((time.monotonic() - started) * 1000)
         ok = check.expected_status_min <= status <= check.expected_status_max
+        expected_body = not check.response_contains or check.response_contains.encode() in body
+        ok = ok and expected_body
         return {
             "name": check.name,
             "url": check.url,
             "ok": ok,
             "status": status,
             "latency_ms": latency_ms,
-            "detail": "reachable" if ok else "unexpected HTTP status",
+            "detail": "reachable" if ok else "expected response content missing" if not expected_body else "unexpected HTTP status",
             "resolved_ips": resolved_ips,
             "certificate": certificate,
             "certificate_warn_days": check.certificate_warn_days,
@@ -351,8 +364,7 @@ class Collector:
         self.last_security_at = 0.0
         self.last_maintenance: dict[str, object] = {}
         self.last_maintenance_at = 0.0
-        self.last_url_checks: list[dict[str, object]] = []
-        self.last_url_checks_at = 0.0
+        self.endpoint_checks = EndpointChecks()
         self.last_linode: dict[str, object] = {"enabled": config.linode.enabled, "configured": False, "ok": True}
         self.last_linode_at = 0.0
         self.last_linode_transfer: dict[str, object] = {
@@ -1603,10 +1615,9 @@ class Collector:
         }
 
     def _url_checks(self) -> list[dict[str, object]]:
-        if not self.config.url_checks:
-            return []
-        with ThreadPoolExecutor(max_workers=min(8, len(self.config.url_checks))) as executor:
-            return list(executor.map(_safe_url_check, self.config.url_checks))
+        return self.endpoint_checks.collect(
+            self.config.url_checks, self.config.security_interval_seconds, _safe_url_check
+        )
 
     def _plex(self) -> dict[str, object]:
         servers = list(self.config.plex_servers)
@@ -2054,7 +2065,7 @@ class Collector:
             )
 
         for check in urls:
-            if not check.get("ok"):
+            if check.get("ok") is False:
                 add(
                     "high", "Edge services", f"Endpoint check failed: {check.get('name')}",
                     f"{check.get('status')}: {check.get('detail', 'unreachable')}.",
@@ -2327,10 +2338,7 @@ class Collector:
             plex_sessions if isinstance(plex_sessions, list) else [],
         )
 
-        if now_monotonic - self.last_url_checks_at >= self.config.security_interval_seconds or not self.last_url_checks:
-            self.last_url_checks = self._url_checks()
-            self.last_url_checks_at = now_monotonic
-        url_checks = self.last_url_checks
+        url_checks = self._url_checks()
         linode = self._linode_firewall()
         linode_transfer = self._linode_transfer()
 

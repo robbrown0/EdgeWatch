@@ -2056,10 +2056,11 @@ function renderServices(snapshot) {
     left.appendChild(node("small", "", check.url));
     item.appendChild(left);
     const side = node("div", "endpoint-side");
-    side.appendChild(node("span", `health-dot${check.ok ? "" : " bad"}`));
-    const latency = check.latency_ms === null || check.latency_ms === undefined ? String(check.status) : `${check.latency_ms} ms`;
+    side.appendChild(node("span", `health-dot${check.ok === false ? " bad" : check.pending || check.ok == null ? " warn" : ""}`));
+    const latency = check.pending ? `Retrying ${check.failure_attempts}/${check.required_attempts}` : check.latency_ms === null || check.latency_ms === undefined ? String(check.status) : `${check.latency_ms} ms`;
     side.appendChild(node("strong", "", latency));
     const cert = check.certificate || {};
+    if (check.pending) side.appendChild(node("small", "", check.ok === true ? "Last confirmed healthy" : "Awaiting confirmation"));
     if (cert.days_remaining !== null && cert.days_remaining !== undefined) side.appendChild(node("small", "", `TLS ${number(cert.days_remaining).toFixed(1)}d`));
     item.appendChild(side);
     list.appendChild(item);
@@ -7387,7 +7388,7 @@ function renderArrify(snapshot) {
     const row = node("article", "arrify-instance");
     row.appendChild(node("h3", "", label));
     const metrics = node("dl");
-    const health = !check ? "Unknown" : check.ok ? "Reachable" : "Check failed";
+    const health = !check || check.ok == null ? "Unknown" : check.ok ? "Reachable" : "Check failed";
     const last = totals?.last_request ? new Date(totals.last_request * 1000).toLocaleTimeString() : totals ? "None in window" : "Unavailable";
     for (const [name, value] of [["Backend", health], ["Response time", check?.latency_ms == null ? "—" : check.latency_ms + " ms"],
       ["Requests observed", totals?.requests ?? "—"], ["HTTP 5xx", totals?.server_errors ?? "—"], ["Last request", last]]) {
@@ -9932,7 +9933,10 @@ function renderOperationsConsole(snapshot) {
     playbackList.closest("section").hidden = !playing.length;
   }
   const issues = open.map(item => item.title).filter(Boolean);
-  for (const check of checks) if (!check.ok) issues.push(check.name + " check failed");
+  for (const check of checks) {
+    if (check.ok === false) issues.push(check.name + " check failed");
+    else if (check.pending) issues.push(check.name + `: confirming failure (${check.failure_attempts}/${check.required_attempts})`);
+  }
   document.getElementById("ops-issues").replaceChildren(...(issues.length ? issues : ["No active findings or failed endpoint checks."]).map(title => node("li", "", title)));
   consoleView.hidden = false;
   consoleView.parentElement.classList.add("console-ready");
