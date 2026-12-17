@@ -39,6 +39,7 @@
     const client = String(s.client_type || "").trim().toLowerCase();
     if (["ios", "ios_app"].includes(client)) return "iOS App";
     if (client === "web") return "Web";
+    if (client === "alexa") return s.device ? "Alexa (" + s.device + ")" : "Alexa";
     // Legacy client markers are explicit; hardware names such as iPad are not.
     const device = String(s.device || "").trim().toLowerCase();
     if (["arrify ios", "ios app"].includes(device)) return "iOS App";
