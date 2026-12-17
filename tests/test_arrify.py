@@ -47,6 +47,17 @@ class ArrifyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["client_type"] for row in rows], ["ios", "web", None])
         self.assertEqual([row["device"] for row in rows], ["iPad"] * 3)
 
+    async def test_same_user_has_independent_native_and_alexa_sessions(self):
+        native = session(1, "music", "playing")
+        sonos = session(1, "music", "playing")
+        sonos.update(session_id="alexa-bedroom", source="alexa", client_type="alexa",
+                     device="Bedroom", output="Sonos")
+        rows = await self.load(native, sonos)
+        self.assertEqual([row["session_id"] for row in rows], ["1", "alexa-bedroom"])
+        self.assertEqual(rows[1]["client_type"], "alexa")
+        self.assertEqual(rows[1]["device"], "Bedroom")
+        self.assertEqual(rows[1]["output"], "Sonos")
+
     async def test_expiry_and_backoff(self):
         await self.load(session(1, "music", "playing"))
         self.get.side_effect = UpstreamError(429, 40)
