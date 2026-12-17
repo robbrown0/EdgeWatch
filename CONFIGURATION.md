@@ -134,9 +134,19 @@ url = "https://media-a.example.com/identity"
 timeout_seconds = 4
 tls_verify = true
 expected_status_min = 200
-expected_status_max = 499
+expected_status_max = 200
 certificate_warn_days = 21
+failure_retries = 3
+retry_delay_seconds = 2
+follow_redirects = false
+response_contains = "machineIdentifier="
 ```
+
+Configure a separate HTTPS `/identity` check for **every public DNS alias** of each Plex server, and list those check names in its `[[topology_services]]` entry. Require HTTP 200, valid TLS, no redirect, and a Plex identity response. An HTTP 200 login or generic proxy page is not Plex health.
+
+`failure_retries = 3` means the initial failure plus three consecutive retry failures are required before the endpoint affects operational status. Retries are eligible after `retry_delay_seconds` and run on the next collector sample; they do not wait for the normal interval or sleep inside collection. A success resets the failure counter and restores availability immediately. During confirmation, the last confirmed result remains in effect; a new endpoint with no confirmed result is Unknown. The dashboard shows the pending attempt count.
+
+Normal URL checks use `[app].security_interval_seconds` (30 seconds by default), capped at 300 seconds. Runtime state is local to the collector process and is rebuilt after restart. Private Plex session/API telemetry remains a separate signal from public HTTPS availability.
 
 ### Caddy activity sources
 

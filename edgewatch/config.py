@@ -20,6 +20,10 @@ class URLCheck:
     expected_status_min: int = 200
     expected_status_max: int = 499
     certificate_warn_days: int = 21
+    failure_retries: int = 0
+    retry_delay_seconds: float = 2.0
+    follow_redirects: bool = True
+    response_contains: str = ""
 
 
 @dataclass(frozen=True)
@@ -349,6 +353,10 @@ def load_config(path: str | Path) -> AppConfig:
                 expected_status_min=int(item.get("expected_status_min", 200)),
                 expected_status_max=int(item.get("expected_status_max", 499)),
                 certificate_warn_days=max(1, int(item.get("certificate_warn_days", security.get("tls_warn_days", 21)))),
+                failure_retries=max(0, min(10, int(item.get("failure_retries", 0)))),
+                retry_delay_seconds=max(1.0, min(60.0, float(item.get("retry_delay_seconds", 2.0)))),
+                follow_redirects=bool(item.get("follow_redirects", True)),
+                response_contains=str(item.get("response_contains", ""))[:512],
             )
         )
 

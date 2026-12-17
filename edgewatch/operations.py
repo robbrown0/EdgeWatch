@@ -230,7 +230,9 @@ def _service_check(name: str, row: dict[str, Any]) -> dict[str, Any]:
 
 def _endpoint_check(row: dict[str, Any]) -> list[dict[str, Any]]:
     name = _text(row.get("name"), "Endpoint")
-    ok = bool(row.get("ok"))
+    ok = row.get("ok")
+    pending = bool(row.get("pending"))
+    retry_summary = f"Confirming endpoint failure ({row.get('failure_attempts')}/{row.get('required_attempts')} attempts)."
     latency = row.get("latency_ms")
     status_text = _text(row.get("status"), "unknown")
     detail = _text(row.get("detail"), "No endpoint detail was supplied.")
@@ -240,24 +242,25 @@ def _endpoint_check(row: dict[str, Any]) -> list[dict[str, Any]]:
             identifier=f"endpoint-{name}",
             category="Endpoint",
             title=name,
-            status="healthy" if ok else "unavailable",
+            status="healthy" if ok is True else "unavailable" if ok is False else "unknown",
             summary=(
-                f"Endpoint reachable{latency_text}."
-                if ok
-                else f"Endpoint check failed with status {status_text}."
+                retry_summary if pending else f"Endpoint reachable{latency_text}."
+                if ok is True else f"Endpoint check failed with status {status_text}."
+                if ok is False else "Awaiting a confirmed endpoint result."
             ),
             detail=detail,
             impact=(
                 "The configured endpoint responded within its accepted HTTP status range."
-                if ok
+                if ok is True
                 else "Users may be unable to reach the service represented by this endpoint."
+                if ok is False else "No operational impact has been confirmed."
             ),
             action=(
                 "No action required."
                 if ok
                 else "Verify DNS, Caddy routing, the private path, and the destination service."
             ),
-            affects_users=not ok,
+            affects_users=ok is False,
             source="configured URL check",
         )
     ]
@@ -354,7 +357,7 @@ def _topology_service_status(
         requirements.append(
             (
                 f"Endpoint {check_name}",
-                bool(check.get("ok")) if check else None,
+                check.get("ok") if check else None,
                 _text(check.get("status"), "not observed") if check else "not configured in snapshot",
             )
         )
@@ -364,6 +367,8 @@ def _topology_service_status(
         status = "unknown"
     elif all(known) and len(known) == len(requirements):
         status = "healthy"
+    elif all(known):
+        status = "unknown"
     elif not any(known):
         status = "unavailable"
     else:
