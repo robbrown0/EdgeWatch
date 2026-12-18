@@ -24,7 +24,9 @@ class OptionalIntegrationTests(unittest.IsolatedAsyncioTestCase):
             source = Playback.configured()
             with patch.object(source, 'poll') as poll:
                 async with source.lifespan(None):
-                    self.assertEqual(source.snapshot(), {'status': 'unconfigured', 'sessions': []})
+                    self.assertEqual(source.snapshot(), {'status': 'unconfigured', 'sessions': [],
+                                                 'alexa_activity': [], 'alexa_activity_supported': None,
+                                                 'poll_after_seconds': 5})
                 poll.assert_not_called()
             connect.assert_not_called()
 

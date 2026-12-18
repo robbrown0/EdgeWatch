@@ -179,6 +179,18 @@ link_label = "Plex"
 
 `path` may be `wireguard` or `edge`. Only configured topology services are rendered. Public connection aliases are never promoted into topology nodes automatically.
 
+## Arrify playback and recent Alexa commands
+
+The web service uses `ARRIFY_BASE_URL` and the existing server-side `ARRIFY_EDGEWATCH_TOKEN` to poll `/api/v1/integrations/edgewatch/now-playing`. Configure these through a protected service environment file as described in `INSTALL.md`. The successful feed’s positive `poll_after_seconds` controls upstream polling; failures back off and respect `Retry-After`. The browser only reads EdgeWatch’s authenticated same-origin API. EdgeWatch does not contact LAN speakers.
+
+Playback rows are independent observations keyed by `session_id`. Native and Alexa sessions for the same listener, including multiple speaker rooms, coexist. `source` and `client_type` identify Alexa sessions; device, state, and observed position/duration are displayed without inferring playback from bandwidth or HTTP stream counts. A buffered speaker can keep playing with zero active HTTP streams. Existing bitrate, encoding, and bandwidth fields remain available when the feed supplies them.
+
+Every successful upstream response replaces the current playback and command snapshots. Removed identities disappear immediately. During upstream failures, playback expires at its supplied `expires_at`; command observations expire after a bounded freshness lease (30 seconds at the default five-second poll interval, at most five minutes) and are also limited to the feed’s recent 24-hour command window. Authentication failure clears both views and protected artwork access immediately.
+
+The separate **Recent Alexa commands** view is keyed by `activity_id` and shows selection, absolute `control_count`, last control, last event, and both timestamps. Repeated polls never add counts; a lower count or zero replaces the previous value after a counter reset. Commands do not establish listening, playback duration, or HTTP stream counts. Older feeds without `alexa_activity` continue to show playback and report command activity as unsupported. This integration adds no local command-history database.
+
+Artwork URLs and credentials remain server-side. The dashboard receives opaque same-origin artwork identifiers; protected artwork is served only while an authorized, unexpired playback row still references it.
+
 ## GeoIP, Linode, and notifications
 
 GeoIP database paths belong in `[geoip]`. Linode resource identifiers belong in `[linode]`, while the API token belongs only in `secrets.toml`. Notification behavior belongs in `[notifications]`; the dashboard URL may be placed in the private site overlay.
