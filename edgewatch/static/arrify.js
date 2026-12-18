@@ -85,10 +85,17 @@
     }
     const details = el("div", "", "plex-art-title");
     details.append(el("strong", s.title || "Untitled audio"),
-      el("span", [s.creator, s.album].filter(Boolean).join(" · ")),
-      el("small", progress(s)));
+      el("span", [s.creator, s.album].filter(Boolean).join(" · ")));
     head.append(cover, details, el("span", (isAlexa(s) ? "Alexa · " : "") + (s.media_type || "Audio"), "mode-pill"));
     content.append(head);
+    const facts = el("dl", "", "arrify-playback-facts");
+    const deviceFact = el("div"), deviceValue = el("dd");
+    deviceValue.append(el("strong", s.device || s.output || "Unavailable", "arrify-playback-device"));
+    if (s.device && s.output && s.output !== s.device) deviceValue.append(el("small", s.output));
+    deviceFact.append(el("dt", isAlexa(s) ? "Speaker" : "Device"), deviceValue);
+    const positionFact = el("div");
+    positionFact.append(el("dt", "Position"), el("dd", progress(s), "arrify-playback-position"));
+    facts.append(deviceFact, positionFact); content.append(facts);
     if (s.duration_seconds > 0) {
       const bar = el("div", "", "plex-art-progress");
       const position = Math.max(0, Math.min(s.duration_seconds, s.position_seconds || 0));
