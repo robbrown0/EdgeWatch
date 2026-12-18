@@ -49,3 +49,9 @@
 .arrify-command dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 16px; margin: 20px 0 0; }
 .arrify-command dt { font-size: .875rem; color: var(--soft, #b8b9b8); margin-bottom: 5px; }
 .arrify-command dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+#arrifyPlayback .arrify-playback-facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 16px; margin: 0; padding: 16px 22px; border-top: 1px solid var(--edge, #38393b); }
+#arrifyPlayback .arrify-playback-facts dt { color: var(--soft, #b8b9b8); font-size: .875rem; margin-bottom: 6px; }
+#arrifyPlayback .arrify-playback-facts dd { margin: 0; font-size: 1.125rem; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: var(--ink, #f3f2ef); }
+#arrifyPlayback .arrify-playback-facts strong { font-weight: 600; }
+#arrifyPlayback .arrify-playback-facts small { display: block; margin-top: 4px; font-size: .875rem; font-weight: 400; color: var(--soft, #b8b9b8); }
