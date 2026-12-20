@@ -1,5 +1,6 @@
 """Headless regression for native Sonos labels and parallel playback cards."""
 from pathlib import Path
+
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
