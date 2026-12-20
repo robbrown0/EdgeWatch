@@ -60,6 +60,22 @@ class ArrifyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[1]["device"], "Bedroom")
         self.assertEqual(rows[1]["output"], "Sonos")
 
+    async def test_native_sonos_groups_keep_their_source_and_expire_without_network_activity(self):
+        phone = session(1, "music", "playing")
+        speaker = dict(phone, session_id="sonos-bedroom-group", source="sonos", client_type="sonos",
+                       device="Bedroom + 1", output="Sonos", client_ip="192.168.1.20",
+                       client_ip_source="sonos_receiver", encoding="MP3", bandwidth_bps=None)
+        rows = await self.load(phone, speaker)
+        self.assertEqual(len(rows), 2)
+        row = rows[1]
+        self.assertEqual((row["source"], row["client_type"], row["device"]),
+                         ("sonos", "sonos", "Bedroom + 1"))
+        self.assertEqual(row["client_ip_source"], "sonos_receiver")
+        self.assertTrue(row["playing"])
+        self.assertIsNone(row["bandwidth_bps"])
+        self.clock.return_value = 121
+        self.assertEqual(self.source.snapshot()["sessions"], [])
+
     async def test_expiry_and_backoff(self):
         await self.load(session(1, "music", "playing"))
         self.get.side_effect = UpstreamError(429, 40)
