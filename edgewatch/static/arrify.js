@@ -18,11 +18,13 @@
     ? time(s.position_seconds) + " / " + time(s.duration_seconds) : time(s.position_seconds) + " elapsed";
   const listenerName = s => s.display_name;
   const isAlexa = s => s.client_type === "alexa" || s.source === "alexa";
+  const isSonos = s => s.client_type === "sonos" || s.source === "sonos";
   const deviceLabel = s => {
     const client = String(s.client_type || "").trim().toLowerCase();
     const device = String(s.device || "").trim();
     let type = "Unknown client";
     if (isAlexa(s)) type = "Alexa";
+    else if (isSonos(s)) type = "Sonos";
     else if (["ios", "ios_app"].includes(client) || ["arrify ios", "ios app"].includes(device.toLowerCase())) type = "iOS App";
     else if (client === "web" || ["browser", "web"].includes(device.toLowerCase())) type = "Web";
     return device && device.toLowerCase() !== type.toLowerCase() ? type + " · " + device : type;
@@ -86,13 +88,13 @@
     const details = el("div", "", "plex-art-title");
     details.append(el("strong", s.title || "Untitled audio"),
       el("span", [s.creator, s.album].filter(Boolean).join(" · ")));
-    head.append(cover, details, el("span", (isAlexa(s) ? "Alexa · " : "") + (s.media_type || "Audio"), "mode-pill"));
+    head.append(cover, details, el("span", (isAlexa(s) ? "Alexa · " : isSonos(s) ? "Sonos · " : "") + (s.media_type || "Audio"), "mode-pill"));
     content.append(head);
     const facts = el("dl", "", "arrify-playback-facts");
     const deviceFact = el("div"), deviceValue = el("dd");
     deviceValue.append(el("strong", s.device || s.output || "Unavailable", "arrify-playback-device"));
     if (s.device && s.output && s.output !== s.device) deviceValue.append(el("small", s.output));
-    deviceFact.append(el("dt", isAlexa(s) ? "Speaker" : "Device"), deviceValue);
+    deviceFact.append(el("dt", isAlexa(s) || isSonos(s) ? "Speaker" : "Device"), deviceValue);
     const positionFact = el("div");
     positionFact.append(el("dt", "Position"), el("dd", progress(s), "arrify-playback-position"));
     facts.append(deviceFact, positionFact); content.append(facts);
@@ -114,7 +116,7 @@
     const viewer = el("div", "", "plex-art-user-copy");
     viewer.append(el("strong", listener), el("span", [deviceLabel(s), s.output].filter(Boolean).join(" → ")));
     const address = el("small", s.client_ip || "IP unavailable");
-    address.title = "Playback-reporting device IP address";
+    address.title = isSonos(s) ? "Observed Sonos group coordinator IP address" : "Playback-reporting device IP address";
     viewer.append(address);
     const playback = el("div", "", "plex-art-bandwidth");
     const bandwidth = el("strong", formatBandwidth(s.bandwidth_bps));
