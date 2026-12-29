@@ -146,6 +146,30 @@ class SipDialer:
         self.retry_at = 0.0
         self.failures = 0
         self.last_call_code = None
+        self.root = None
+        self.manifest_at = 0.0
+
+    def _publish_listeners(self):
+        if self.process is None or self.root is None or time.monotonic() - self.manifest_at < 2:
+            return
+        process = Path('/proc') / str(self.process.pid)
+        try:
+            inodes = []
+            for descriptor in (process / 'fd').iterdir():
+                with suppress(OSError):
+                    link = os.readlink(descriptor)
+                    if link.startswith('socket:['):
+                        inodes.append(int(link[8:-1]))
+            start = (process / 'stat').read_text().split(') ', 1)[1].split()[19]
+            body = {'pid': self.process.pid, 'start': start, 'updated': time.time(), 'inodes': inodes}
+            temporary = self.root / 'listeners.json.new'
+            temporary.unlink(missing_ok=True)
+            private_write(temporary, json.dumps(body))
+            os.replace(temporary, self.root / 'listeners.json')
+            self.manifest_at = time.monotonic()
+        except (OSError, ValueError, IndexError):
+            # Monitoring ownership evidence must not interrupt registration or calls.
+            return
 
     def status(self):
         state = 'disconnected' if self.process is not None and self.process.poll() is not None else self.state
@@ -168,6 +192,8 @@ class SipDialer:
         if self.temporary is not None:
             self.temporary.cleanup()
         self.process = self.connection = self.wire = self.temporary = self.directory = None
+        if self.root is not None:
+            (self.root / 'listeners.json').unlink(missing_ok=True)
         self.registered = False
         self.state = 'disconnected'
 
@@ -228,6 +254,8 @@ class SipDialer:
         if not dep['sip_client'] or not dep['sip_modules']:
             return self._failed('dependencies_missing')
         self.temporary = tempfile.TemporaryDirectory(prefix='sip-session-', dir=root)
+        self.root = Path(root)
+        self.manifest_at = 0
         self.directory = Path(self.temporary.name)
         with socket.socket() as reservation:
             reservation.bind(('127.0.0.1', 0))
@@ -294,7 +322,9 @@ class SipDialer:
 
     def maintain(self, settings, root, keep_going):
         try:
-            return self._ensure(settings, root, keep_going)
+            result = self._ensure(settings, root, keep_going)
+            self._publish_listeners()
+            return result
         except (OSError, ValueError):
             return self._failed('transport_failed')
 
@@ -323,6 +353,7 @@ class SipDialer:
         call_id = None
         try:
             while time.monotonic() < deadline:
+                self._publish_listeners()
                 if not keep_going():
                     return 'cancelled'
                 event = self.wire.receive()

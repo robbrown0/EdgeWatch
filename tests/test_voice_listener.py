@@ -1,4 +1,7 @@
+import json
+import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +11,31 @@ from edgewatch.voice_listener import managed_voice_listener
 
 
 class VoiceListenerTests(unittest.TestCase):
+    def test_kernel_inode_and_service_evidence_when_process_labels_are_restricted(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix='.voice-inode-') as temporary:
+            root = Path(temporary)
+            proc = root / 'proc'
+            process = proc / '123'
+            process.mkdir(parents=True)
+            voice = root / 'control/callcentric'
+            session = voice / 'sip-session-test'
+            session.mkdir(parents=True)
+            uid = os.getuid()
+            (process / 'status').write_text(f'Uid:\t{uid}\t{uid}\t{uid}\t{uid}\n')
+            (process / 'cgroup').write_text('0::/system.slice/edgewatch-web.service\n')
+            (process / 'cmdline').write_bytes(('/usr/bin/baresip\0-f\0' + str(session) + '\0').encode())
+            (process / 'stat').write_text('123 (baresip) S' + ' 0' * 18 + ' 100')
+            (process / 'exe').symlink_to('/usr/bin/baresip')
+            (process / 'cwd').symlink_to(session)
+            (voice / 'listeners.json').write_text(json.dumps({'pid':123,'start':'100','updated':time.time(),'inodes':[777]}))
+            (voice / 'listeners.json').chmod(0o600)
+            with patch('edgewatch.voice_listener.pwd.getpwnam', return_value=SimpleNamespace(pw_uid=uid)):
+                args = {'proc':proc,'voice_root':voice,'inode':777,'socket_uid':uid,'socket_cgroup':'/system.slice/edgewatch-web.service'}
+                self.assertTrue(managed_voice_listener('udp', 5072, None, **args))
+                self.assertFalse(managed_voice_listener('udp', 5072, None, **{**args,'inode':778}))
+                self.assertFalse(managed_voice_listener('udp', 5072, None, **{**args,'socket_uid':uid+1}))
+                self.assertFalse(managed_voice_listener('udp', 5072, None, **{**args,'socket_cgroup':'/system.slice/other.service'}))
+
     def test_only_managed_process_known_ports_and_web_cgroup_are_recognized(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix='.voice-listener-') as temporary:
             proc = Path(temporary)

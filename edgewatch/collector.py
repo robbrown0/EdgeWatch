@@ -598,7 +598,7 @@ class Collector:
             ),
         }
     def _listeners(self) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-        code, stdout, _stderr = self.command_runner(["ss", "-H", "-lntup"], 5.0)
+        code, stdout, _stderr = self.command_runner(["ss", "-H", "-lntupe"], 5.0)
         self.listener_scan_available = code == 0
         listeners = parse_ss_listeners(stdout)
         rows: list[dict[str, object]] = []
@@ -611,7 +611,8 @@ class Collector:
                 else item.port in self.config.allowed_public_udp_ports
             )
             managed_voice = managed_voice_listener(protocol, item.port, item.pid,
-                                                   voice_root=self.config.data_dir / 'control' / 'callcentric')
+                                                   voice_root=self.config.data_dir / 'control' / 'callcentric', inode=item.inode,
+                                                   socket_uid=item.uid, socket_cgroup=item.cgroup)
             allowed = allowed or managed_voice
             row = {
                 "protocol": protocol,
