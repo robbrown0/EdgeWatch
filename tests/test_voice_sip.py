@@ -12,7 +12,7 @@ from pathlib import Path
 from edgewatch.voice_sip import SipDialer, dependencies
 
 
-def receive_call(sip, media, digit):
+def receive_call(sip, media, digit, expected_number):
     """Minimal local SIP peer: answer, observe actual G.711 audio, send RFC4733 input."""
     sip.settimeout(15)
     media.settimeout(10)
@@ -20,6 +20,8 @@ def receive_call(sip, media, digit):
     text = data.decode()
     if not text.startswith('INVITE '):
         raise AssertionError('Expected an outbound SIP INVITE')
+    if not text.startswith('INVITE sip:' + expected_number + '@'):
+        raise AssertionError('The wire destination does not match Callcentric dialing rules')
     header, _body = text.split('\r\n\r\n', 1)
     headers = {}
     for line in header.split('\r\n')[1:]:
@@ -59,7 +61,10 @@ def receive_call(sip, media, digit):
 @unittest.skipUnless(all(dependencies().values()), 'Optional SIP and speech runtime not installed')
 class NativeSipTests(unittest.TestCase):
     def test_real_audio_and_keypad_acknowledgement_and_snooze(self):
-        for digit, expected in [('1', 'acknowledged'), ('9', 'snoozed')]:
+        for digit, expected, destination, wire_number in [
+            ('1', 'acknowledged', '+12025550123', '12025550123'),
+            ('9', 'snoozed', '+442079460123', '011442079460123'),
+        ]:
             with self.subTest(digit=digit), tempfile.TemporaryDirectory(dir=Path.cwd(), prefix='.sip-test-') as temporary:
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sip, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as media:
                     sip.bind(('127.0.0.1', 0))
@@ -68,8 +73,8 @@ class NativeSipTests(unittest.TestCase):
                     dialer.domain = '127.0.0.1:' + str(sip.getsockname()[1])
                     dialer.register_seconds = 0
                     with concurrent.futures.ThreadPoolExecutor() as executor:
-                        peer = executor.submit(receive_call, sip, media, digit)
-                        result = dialer({'username': '17770000000101', 'password': 'test-only', 'destination': '+12025550123'},
+                        peer = executor.submit(receive_call, sip, media, digit, wire_number)
+                        result = dialer({'username': '17770000000101', 'password': 'test-only', 'destination': destination},
                                         'EdgeWatch local test. Press one to acknowledge.', lambda: True, Path(temporary))
                         self.assertTrue(peer.result(timeout=15))
                         self.assertEqual(result, expected)

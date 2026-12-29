@@ -162,7 +162,10 @@ class SipDialer:
                 wire = Netstrings(connection)
                 if not keep_going():
                     return 'cancelled'
-                wire.send('dial', f'sip:{settings["destination"]}@{self.domain}')
+                # Callcentric uses 1+NANP numbers or 011+country-code international dialing.
+                digits = settings['destination'][1:]
+                dial_number = digits if digits.startswith('1') else '011' + digits
+                wire.send('dial', f'sip:{dial_number}@{self.domain}')
                 deadline = time.monotonic() + self.ring_seconds
                 answered = False
                 call_id = None
