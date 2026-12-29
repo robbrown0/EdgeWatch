@@ -205,6 +205,13 @@ class VoiceTests(unittest.TestCase):
 
 
 class VoiceWebTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        runtime = patch('edgewatch.voice.dependencies', return_value={
+            'sip_client': True, 'speech': True, 'sip_modules': True,
+        })
+        runtime.start()
+        self.addCleanup(runtime.stop)
+
     async def test_optional_voice_storage_failure_does_not_disable_dashboard(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd(), prefix='.voice-unavailable-') as temporary:
             root = Path(temporary)
