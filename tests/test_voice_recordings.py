@@ -81,6 +81,7 @@ class RecordedVoiceTests(unittest.TestCase):
                           patch('edgewatch.voice_sip.neural_voice_available', return_value=False),
                           patch('edgewatch.voice_sip.subprocess.run', side_effect=lambda *a, **k: write_audio(call / 'spoken.wav')) as synthesize):
                         self.assertFalse(recorded_voice_available())
+                        write_audio(call / 'spoken.wav')  # Interrupted synthesis from a previous message.
                         speech_file(call, TEST_MESSAGE)
                         synthesize.assert_called_once()
                     self.assertTrue((call / 'prompt.wav').exists())

@@ -119,6 +119,7 @@ class Netstrings:
 
 def _spoken_audio(directory: Path, message: str, deadline: float) -> bytes:
     path = directory / 'spoken.wav'
+    path.unlink(missing_ok=True)
     recording = recorded_speech(message)
     if recording is not None:
         try:
