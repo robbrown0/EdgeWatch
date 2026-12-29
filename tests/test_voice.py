@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from edgewatch.control import ControlStorage
-from edgewatch.voice import VoiceManager, VoiceSettingsChange
+from edgewatch.voice import VoiceManager, VoiceSettingsChange, alert_message
 from edgewatch.web import create_app
 from tests.test_web_controls import asgi_request
 
@@ -53,6 +53,25 @@ class VoiceTests(unittest.TestCase):
         self.assertNotIn('password', status['settings'])
         self.assertTrue(status['password_configured'])
         self.assertEqual(self.manager.settings_path.stat().st_mode & 0o777, 0o600)
+
+    def test_tunnel_call_names_the_condition_and_impact(self):
+        self.insight = {'fingerprint': 'wg-unraid', 'title': 'WireGuard peer offline: Unraid',
+                        'category': 'Tunnel', 'severity': 'critical'}
+        self.snapshot([self.insight])
+        self.configure()
+        self.manager.tick()
+        self.advance(121)
+        message = self.dialer.call_args.args[1]
+        self.assertIn('critical alert', message)
+        self.assertIn('WireGuard connection to Unraid is down', message)
+        self.assertIn('may be unreachable', message)
+        self.assertIn('Press one', message)
+        self.assertIn('press nine', message)
+
+    def test_other_conditions_keep_their_specific_alert_title(self):
+        message = alert_message(self.insight)
+        self.assertIn('Plex HTTPS checks failed', message)
+        self.assertIn('critical alert', message)
 
     def test_validation_keeps_password_and_rejects_dial_string_injection(self):
         self.configure()

@@ -45,6 +45,19 @@ CREATE INDEX IF NOT EXISTS calls_ts ON calls(ts);
 '''
 
 
+def alert_message(job: dict) -> str:
+    title = ' '.join(str(job['title']).split())[:200].rstrip('.')
+    introduction = 'EdgeWatch critical alert. ' if job['severity'] == 'critical' else 'EdgeWatch alert. '
+    if job['category'] == 'Tunnel' and title.startswith('WireGuard peer offline:'):
+        name = title.split(':', 1)[1].strip()
+        condition = (f'The WireGuard connection to {name} is down. '
+                     'Services that rely on this tunnel may be unreachable. ')
+    else:
+        condition = title + '. Open EdgeWatch for the details. '
+    return (introduction + condition
+            + 'Press one to acknowledge, or press nine to pause calls for fifteen minutes.')
+
+
 class VoiceSettingsChange(BaseModel):
     model_config = ConfigDict(extra='forbid')
     enabled: bool = False
@@ -295,9 +308,7 @@ class VoiceManager:
                         and job['fingerprint'] in self.eligible(fresh, current)
                         and not self.control.controls().get(job['fingerprint'], {}).get('active'))
 
-        title = ' '.join(str(job['title']).split())[:200]
-        message = ('This is EdgeWatch. An infrastructure alert requires your attention. ' + title + '. '
-                   'Press one to acknowledge this alert, or press nine to pause voice calls for fifteen minutes.')
+        message = alert_message(job)
         if job['is_test'] == 1:
             message = ('Hello. This is a test of the EdgeWatch monitoring system. '
                        'Press one to confirm you received this call, or press nine to test the snooze control.')
