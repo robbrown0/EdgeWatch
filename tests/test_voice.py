@@ -73,6 +73,13 @@ class VoiceTests(unittest.TestCase):
         self.assertIn('Plex HTTPS checks failed', message)
         self.assertIn('critical alert', message)
 
+    def test_short_host_identifiers_are_spelled_without_changing_dashboard_labels(self):
+        job = {'title': 'WireGuard peer offline: unr01', 'category': 'Tunnel', 'severity': 'critical'}
+        self.assertIn('U, N, R, zero, one', alert_message(job))
+        self.assertEqual(job['title'], 'WireGuard peer offline: unr01')
+        for name in ('PodFlix', 'Media Server'):
+            self.assertIn(name, alert_message({**job, 'title': 'WireGuard peer offline: ' + name}))
+
     def test_validation_keeps_password_and_rejects_dial_string_injection(self):
         self.configure()
         self.manager.save(VoiceSettingsChange(username='17770000000101', destination='+12025550123'), 'admin')

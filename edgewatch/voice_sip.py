@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import array
+import hashlib
 import json
 import os
 import shutil
@@ -20,6 +21,38 @@ NEURAL_PYTHON = Path('/opt/edgewatch/voice-runtime/bin/python')
 NEURAL_MODEL = Path('/opt/edgewatch/voice-models/en_US-ljspeech-medium.onnx')
 NEURAL_HELPER = Path('/opt/edgewatch/voice-runtime/synthesize.py')
 NEURAL_PREVIEW = Path('/opt/edgewatch/voice-models/preview.wav')
+RECORDED_DIR = Path('/opt/edgewatch/voice-prompts')
+TEST_MESSAGE = ('Hello. This is a test of the EdgeWatch monitoring system. '
+                'Press one to confirm you received this call, or press nine to test the snooze control.')
+
+
+def recorded_speech(message: str) -> Path | None:
+    path = RECORDED_DIR / (hashlib.sha256(message.encode()).hexdigest() + '.wav')
+    try:
+        if path.stat().st_size > 10_000_000:
+            return None
+        with wave.open(str(path), 'rb') as source:
+            if (source.getnchannels() != 1 or source.getsampwidth() != 2
+                    or not 8000 <= source.getframerate() <= 48000
+                    or not 0 < source.getnframes() / source.getframerate() <= 60):
+                return None
+        return path
+    except (OSError, EOFError, wave.Error):
+        return None
+
+
+def recorded_voice_available() -> bool:
+    return recorded_speech(TEST_MESSAGE) is not None
+
+
+def voice_preview_path() -> Path | None:
+    recording = recorded_speech(TEST_MESSAGE)
+    if recording is not None:
+        return recording
+    try:
+        return NEURAL_PREVIEW if neural_voice_available() and NEURAL_PREVIEW.is_file() else None
+    except OSError:
+        return None
 
 
 def neural_voice_available() -> bool:
@@ -86,8 +119,14 @@ class Netstrings:
 def speech_file(directory: Path, message: str) -> None:
     """Local speech only. Pad the prompt so EOF cannot end an acknowledgement call."""
     path = directory / 'spoken.wav'
+    recording = recorded_speech(message)
+    if recording is not None:
+        try:
+            shutil.copyfile(recording, path)
+        except OSError:
+            path.unlink(missing_ok=True)
     # Fixed executable and arguments; untrusted alert text is provided only on stdin.
-    if neural_voice_available():
+    if not path.exists() and neural_voice_available():
         command = [str(NEURAL_PYTHON), str(NEURAL_HELPER), str(NEURAL_MODEL), str(path)]
         try:
             subprocess.run(command, input=message.encode(), check=True, timeout=45,  # nosec B603

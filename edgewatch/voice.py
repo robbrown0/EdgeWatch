@@ -19,7 +19,14 @@ from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .voice_sip import NEURAL_PREVIEW, SipDialer, dependencies, neural_voice_available
+from .voice_sip import (
+    TEST_MESSAGE,
+    SipDialer,
+    dependencies,
+    neural_voice_available,
+    recorded_voice_available,
+    voice_preview_path,
+)
 
 LOG = logging.getLogger('edgewatch.voice')
 DEFAULTS = {'enabled': False, 'username': '', 'password': '', 'destination': '',  # nosec B105
@@ -50,6 +57,10 @@ def alert_message(job: dict) -> str:
     introduction = 'EdgeWatch critical alert. ' if job['severity'] == 'critical' else 'EdgeWatch alert. '
     if job['category'] == 'Tunnel' and title.startswith('WireGuard peer offline:'):
         name = title.split(':', 1)[1].strip()
+        identifier = re.fullmatch(r'([A-Za-z]{2,5})(\d{1,3})', name)
+        if identifier:
+            digits = ('zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine')
+            name = ', '.join([*identifier[1].upper(), *(digits[int(c)] for c in identifier[2])])
         condition = (f'The WireGuard connection to {name} is down. '
                      'Services that rely on this tunnel may be unreachable. ')
     else:
@@ -259,9 +270,11 @@ class VoiceManager:
                 'connection': self.dialer.status() if self.manage_connection else {'state': 'disconnected'},
                 'registration': dict(registration) if registration is not None else {'result': 'not_checked', 'ts': None},
                 'registration_ready': bool(settings['username'] and settings['password']),
-                'voice': {'professional': neural_voice_available(),
-                          'preview_available': neural_voice_available(),
-                          'name': 'Professional US English · local neural voice' if neural_voice_available() else 'Standard local voice'}}
+                'voice': {'professional': neural_voice_available() or recorded_voice_available(),
+                          'preview_available': voice_preview_path() is not None,
+                          'recorded_alerts': recorded_voice_available(),
+                          'name': 'Conversational voice · recorded alerts with local fallback' if recorded_voice_available()
+                          else 'Professional US English · local neural voice' if neural_voice_available() else 'Standard local voice'}}
 
     def tick(self) -> None:
         settings = self.settings()
@@ -310,8 +323,7 @@ class VoiceManager:
 
         message = alert_message(job)
         if job['is_test'] == 1:
-            message = ('Hello. This is a test of the EdgeWatch monitoring system. '
-                       'Press one to confirm you received this call, or press nine to test the snooze control.')
+            message = TEST_MESSAGE
         try:
             if not keep_going():
                 result = 'cancelled'
@@ -398,9 +410,10 @@ class VoiceManager:
         @app.get('/api/v1/admin/voice/preview', include_in_schema=False)
         async def preview(request: Request):
             require_admin(request)
-            if not neural_voice_available() or not NEURAL_PREVIEW.is_file():
+            path = voice_preview_path()
+            if path is None:
                 raise HTTPException(status_code=404, detail='Professional voice preview is not installed')
-            return FileResponse(NEURAL_PREVIEW, media_type='audio/wav')
+            return FileResponse(path, media_type='audio/wav')
 
         @app.get('/api/v1/admin/voice', include_in_schema=False)
         async def status(request: Request):
