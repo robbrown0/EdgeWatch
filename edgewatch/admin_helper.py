@@ -521,6 +521,10 @@ def _validate_overlay_keys(value: Any, path: tuple[str, ...] = ()) -> None:
     if isinstance(value, dict):
         for key, child in value.items():
             key_text = str(key)
+            if (*path, key_text) == ("security", "ssh_password_auth_score"):
+                if type(child) is not int or not 0 <= child <= 100:
+                    raise ValueError("SSH password risk score must be an integer from 0 to 100")
+                continue
             if PROHIBITED_KEY_PATTERN.search(key_text):
                 raise ValueError(
                     f"Secrets are not permitted in site configuration: {'.'.join((*path, key_text))}"

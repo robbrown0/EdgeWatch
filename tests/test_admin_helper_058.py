@@ -161,6 +161,24 @@ allowed_hosts = ["localhost"]
             self.assertEqual(response["validation"]["plex_servers"], 1)
             self.assertNotIn("replacement-value", json.dumps(response))
 
+    def test_numeric_ssh_risk_exception_does_not_bypass_secret_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            config, site, _, backup, transactions = self.fixture(Path(folder))
+            response, action = self.request(config, backup, transactions, {
+                "action": "validate",
+                "site_toml": site.read_text() + '\n[security]\nssh_password_auth_score = 0\n',
+            })
+            self.assertTrue(response["ok"])
+            self.assertIsNone(action)
+            for overlay in ({"security": {"ssh_password_auth_score": "secret"}},
+                            {"security": {"ssh_password_auth_score": True}},
+                            {"security": {"ssh_password_auth_score": -1}},
+                            {"security": {"ssh_password_auth_score": 101}},
+                            {"security": {"ssh_password_auth_score": 0, "password": "secret"}},
+                            {"notifications": {"ssh_password_auth_score": 0}}):
+                with self.subTest(overlay=overlay), self.assertRaises(ValueError):
+                    admin_helper._validate_overlay_keys(overlay)
+
     def test_unknown_secret_fields_and_duplicate_clear_requests_are_rejected(self) -> None:
         raw: dict[str, object] = {}
         with self.assertRaises(ValueError):
