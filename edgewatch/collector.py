@@ -2467,6 +2467,8 @@ class Collector:
                         "check_names": list(service.check_names),
                         "path": service.path,
                         "link_label": service.link_label,
+                        "impact_priority": service.impact_priority,
+                        "impact_label": service.impact_label,
                     }
                     for service in self.config.topology_services
                 ],

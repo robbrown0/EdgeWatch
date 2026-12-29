@@ -64,7 +64,7 @@ class VoiceTests(unittest.TestCase):
         message = self.dialer.call_args.args[1]
         self.assertIn('critical alert', message)
         self.assertIn('WireGuard connection to Unraid is down', message)
-        self.assertIn('may be unreachable', message)
+        self.assertIn('Service impact is still being checked', message)
         self.assertIn('Press one', message)
         self.assertIn('press nine', message)
 
@@ -72,6 +72,26 @@ class VoiceTests(unittest.TestCase):
         message = alert_message(self.insight)
         self.assertIn('Plex HTTPS checks failed', message)
         self.assertIn('critical alert', message)
+
+    def test_retry_refreshes_service_impact_from_the_current_topology_snapshot(self):
+        from tests.test_voice_impact import JOB, impact_snapshot
+        self.insight = {**JOB, 'fingerprint': 'wg-PodFlix'}
+        snapshot = impact_snapshot()
+        snapshot['posture'] = {'insights': [self.insight]}
+        self.configure()
+        with patch.object(self.manager, 'snapshot', return_value=snapshot):
+            self.manager.tick()
+            self.clock.return_value += 121
+            self.manager.tick()
+            self.assertIn('Portal is unavailable.', self.dialer.call_args.args[1])
+            for check in snapshot['url_checks']:
+                check['ok'] = True
+                check['failure_attempts'] = 0
+            self.clock.return_value += 301
+            self.manager.tick()
+            message = self.dialer.call_args.args[1]
+            self.assertNotIn('is unavailable', message)
+            self.assertIn('services are still reachable', message)
 
     def test_short_host_identifiers_are_spelled_without_changing_dashboard_labels(self):
         job = {'title': 'WireGuard peer offline: unr01', 'category': 'Tunnel', 'severity': 'critical'}

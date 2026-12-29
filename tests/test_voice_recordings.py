@@ -25,6 +25,24 @@ def write_audio(path):
 
 
 class RecordedVoiceTests(unittest.TestCase):
+    def test_composes_recorded_sentences_with_local_fallback_for_a_new_service(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            prompts, call = root / 'prompts', root / 'call'
+            prompts.mkdir()
+            call.mkdir()
+            sentence = 'EdgeWatch critical alert.'
+            write_audio(prompts / (hashlib.sha256(sentence.encode()).hexdigest() + '.wav'))
+            with (patch('edgewatch.voice_sip.RECORDED_DIR', prompts),
+                  patch('edgewatch.voice_sip.neural_voice_available', return_value=False),
+                  patch('edgewatch.voice_sip.subprocess.run', side_effect=lambda *a, **k: write_audio(call / 'spoken.wav')) as synthesize):
+                speech_file(call, sentence + ' New service is unavailable.')
+                synthesize.assert_called_once()
+                self.assertEqual(synthesize.call_args.kwargs['input'], b'New service is unavailable.')
+            with wave.open(str(call / 'prompt.wav'), 'rb') as audio:
+                self.assertEqual(audio.getframerate(), 8000)
+                self.assertGreater(audio.getnframes(), 400000)
+
     def test_exact_message_recording_is_used_offline_and_resampled_for_sip(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

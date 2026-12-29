@@ -1,0 +1,101 @@
+"""Bounded service impact from existing topology and confirmed endpoint evidence."""
+from __future__ import annotations
+
+import ipaddress
+from urllib.parse import urlsplit
+
+
+def _text(value, limit=160):
+    return ' '.join(str(value or '').split())[:limit]
+
+
+def _belongs_to_peer(service, peer, checks, topology):
+    if service.get('peer_name'):
+        return _text(service['peer_name']).casefold() == _text(peer.get('name')).casefold()
+    networks = []
+    for address in peer.get('allowed_ips', []):
+        try:
+            networks.append(ipaddress.ip_network(address, strict=False))
+        except ValueError:
+            continue
+    def in_peer(address):
+        try:
+            ip = ipaddress.ip_address(address)
+            return any(ip in network for network in networks)
+        except ValueError:
+            return False
+    for name in service.get('check_names', []):
+        check = checks.get(_text(name).casefold(), {})
+        try:
+            host = urlsplit(str(check.get('url', ''))).hostname or ''
+        except ValueError:
+            continue
+        if in_peer(host):
+            return True
+        for route in topology.get('proxy_routes', []):
+            if (isinstance(route, (list, tuple)) and len(route) >= 2
+                    and _text(route[0]).casefold() == host.casefold() and in_peer(str(route[1]))):
+                return True
+    return False
+
+
+def service_impact(job, snapshot):
+    """Return up to three failed services; never equate a lost peer with application failure."""
+    topology = snapshot.get('topology') or {}
+    checks = {_text(row.get('name')).casefold(): row for row in snapshot.get('url_checks', []) if isinstance(row, dict)}
+    services = [row for row in topology.get('services', []) if isinstance(row, dict)]
+    peer = None
+    if job.get('category') == 'Tunnel':
+        name = _text(job.get('title')).removeprefix('WireGuard peer offline:').strip().casefold()
+        peer = next((row for row in snapshot.get('wireguard', [])
+                     if isinstance(row, dict) and _text(row.get('name')).casefold() == name), None)
+        if peer is None:
+            return [], 'unknown'
+    failed, states = {}, []
+    for service in services:
+        try:
+            priority = max(0, min(100, int(service.get('impact_priority', 50))))
+        except (ValueError, TypeError):
+            continue
+        if not priority or not service.get('name'):
+            continue
+        if peer is not None and not _belongs_to_peer(service, peer, checks, topology):
+            continue
+        signals = []
+        for name in service.get('check_names', []):
+            check = checks.get(_text(name).casefold(), {})
+            fresh = True
+            if check.get('last_checked_epoch') is not None and snapshot.get('generated_epoch') is not None:
+                try:
+                    age = float(snapshot['generated_epoch']) - float(check['last_checked_epoch'])
+                    fresh = -30 <= age <= 600
+                except (ValueError, TypeError):
+                    fresh = False
+            value = check.get('ok')
+            confirmed = not check.get('pending') and fresh and isinstance(value, bool)
+            if confirmed and value is False:
+                try:
+                    confirmed = int(check.get('failure_attempts', 1)) >= max(1, int(check.get('required_attempts', 1)))
+                except (ValueError, TypeError):
+                    confirmed = False
+            signals.append(value if confirmed else None)
+        if True in signals:
+            states.append('healthy')
+        elif signals and all(value is False for value in signals):
+            states.append('unavailable')
+            label = _text(service.get('impact_label') or service['name'], 60).rstrip('.!?')
+            key = _text(service['name']).casefold()
+            failed[key] = max(failed.get(key, (0, label)), (priority, label))
+        else:
+            states.append('unknown')
+    names = [label for _priority, label in sorted(failed.values(), key=lambda row: (-row[0], row[1].casefold()))[:3]]
+    return names, 'unavailable' if names else 'healthy' if states and all(s == 'healthy' for s in states) else 'unknown'
+
+
+def impact_sentences(job, snapshot):
+    names, state = service_impact(job, snapshot)
+    if names:
+        return [name + ' is unavailable.' for name in names]
+    if state == 'healthy':
+        return ['The monitored high impact services are still reachable.']
+    return ['Service impact is still being checked.']

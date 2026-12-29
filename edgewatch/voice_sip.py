@@ -5,6 +5,7 @@ import array
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess  # nosec B404
@@ -116,8 +117,7 @@ class Netstrings:
         return None
 
 
-def speech_file(directory: Path, message: str) -> None:
-    """Local speech only. Pad the prompt so EOF cannot end an acknowledgement call."""
+def _spoken_audio(directory: Path, message: str, deadline: float) -> bytes:
     path = directory / 'spoken.wav'
     recording = recorded_speech(message)
     if recording is not None:
@@ -129,13 +129,14 @@ def speech_file(directory: Path, message: str) -> None:
     if not path.exists() and neural_voice_available():
         command = [str(NEURAL_PYTHON), str(NEURAL_HELPER), str(NEURAL_MODEL), str(path)]
         try:
-            subprocess.run(command, input=message.encode(), check=True, timeout=45,  # nosec B603
+            subprocess.run(command, input=message.encode(), check=True, timeout=max(0.1, min(45, deadline - time.monotonic())),  # nosec B603
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError):
             path.unlink(missing_ok=True)
     if not path.exists():
         subprocess.run([shutil.which('espeak-ng') or '/usr/bin/espeak-ng', '-v', 'en-us', '-s', '160',  # nosec B603
-                        '-w', str(path), '--stdin'], input=message.encode(), check=True, timeout=15,
+                        '-w', str(path), '--stdin'], input=message.encode(), check=True,
+                       timeout=max(0.1, min(15, deadline - time.monotonic())),
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with wave.open(str(path), 'rb') as source:
         params = source.getparams()
@@ -155,13 +156,26 @@ def speech_file(directory: Path, message: str) -> None:
     if sys.byteorder != 'little':
         resampled.byteswap()
     audio = resampled.tobytes()
+    path.unlink()
+    return audio
+
+
+def speech_file(directory: Path, message: str) -> None:
+    """Compose natural recorded sentences with local fallback for new service names."""
+    deadline = time.monotonic() + 45
+    parts = re.split(r'(?<=[.!?])\s+', message.strip())
+    if (recorded_speech(message) is None and 1 < len(parts) <= 8
+            and any(recorded_speech(part) is not None for part in parts)):
+        gap = b'\0' * (8000 * 2 // 8)
+        audio = gap.join(_spoken_audio(directory, part, deadline) for part in parts)
+    else:
+        audio = _spoken_audio(directory, message, deadline)
     with wave.open(str(directory / 'prompt.wav'), 'wb') as target:
         target.setparams((1, 2, 8000, 0, 'NONE', 'not compressed'))
         pause = b'\0' * (8000 * 2 * 3)
         for _ in range(4):
             target.writeframes(audio + pause)
         target.writeframes(b'\0' * (8000 * 2 * 50))
-    path.unlink()
 
 
 class SipDialer:

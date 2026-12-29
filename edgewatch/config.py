@@ -53,6 +53,8 @@ class TopologyService:
     check_names: tuple[str, ...] = field(default_factory=tuple)
     path: str = "wireguard"
     link_label: str = "TCP"
+    impact_priority: int = 50
+    impact_label: str = ""
 
 
 @dataclass(frozen=True)
@@ -423,6 +425,8 @@ def load_config(path: str | Path) -> AppConfig:
                 check_names=_tuple_of_strings(item.get("check_names"), tuple()),
                 path=path_name,
                 link_label=str(item.get("link_label", "TCP")).strip()[:80] or "TCP",
+                impact_priority=max(0, min(100, int(item.get("impact_priority", 50)))),
+                impact_label=str(item.get("impact_label", "")).strip()[:60],
             )
         )
 

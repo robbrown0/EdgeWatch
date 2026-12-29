@@ -51,6 +51,11 @@ session_refresh = "Every 1 hour"
 [[plex_servers]]
 name = "Media Node A"
 url = "http://10.200.0.2:32400"
+[[topology_services]]
+name = "Music"
+peer_name = "Media Node A"
+impact_priority = 90
+impact_label = "Arrify music"
 """)
             config = load_config(path)
             self.assertEqual(config.sample_interval_seconds, 7)
@@ -60,6 +65,8 @@ url = "http://10.200.0.2:32400"
             self.assertEqual(config.allowed_public_tcp_ports, frozenset({22, 443}))
             self.assertEqual(config.ssh_password_auth_score, 0)
             self.assertEqual(config.plex_servers[0].name, "Media Node A")
+            self.assertEqual(config.topology_services[0].impact_priority, 90)
+            self.assertEqual(config.topology_services[0].impact_label, "Arrify music")
             self.assertTrue(config.notifications.enabled)
             self.assertEqual(config.identity.directory_name, "Example Directory")
             self.assertEqual(

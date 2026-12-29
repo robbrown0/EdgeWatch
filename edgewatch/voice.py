@@ -19,6 +19,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from .voice_impact import impact_sentences
 from .voice_sip import (
     TEST_MESSAGE,
     SipDialer,
@@ -52,7 +53,7 @@ CREATE INDEX IF NOT EXISTS calls_ts ON calls(ts);
 '''
 
 
-def alert_message(job: dict) -> str:
+def alert_message(job: dict, snapshot: dict | None = None) -> str:
     title = ' '.join(str(job['title']).split())[:200].rstrip('.')
     introduction = 'EdgeWatch critical alert. ' if job['severity'] == 'critical' else 'EdgeWatch alert. '
     if job['category'] == 'Tunnel' and title.startswith('WireGuard peer offline:'):
@@ -61,11 +62,13 @@ def alert_message(job: dict) -> str:
         if identifier:
             digits = ('zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine')
             name = ', '.join([*identifier[1].upper(), *(digits[int(c)] for c in identifier[2])])
-        condition = (f'The WireGuard connection to {name} is down. '
-                     'Services that rely on this tunnel may be unreachable. ')
+        condition = f'The WireGuard connection to {name} is down. '
+        if snapshot is None:
+            condition += 'Services that rely on this tunnel may be unreachable. '
     else:
         condition = title + '. Open EdgeWatch for the details. '
-    return (introduction + condition
+    impact = ' '.join(impact_sentences(job, snapshot)) + ' ' if snapshot is not None else ''
+    return (introduction + condition + impact
             + 'Press one to acknowledge, or press nine to pause calls for fifteen minutes.')
 
 
@@ -321,7 +324,7 @@ class VoiceManager:
                         and job['fingerprint'] in self.eligible(fresh, current)
                         and not self.control.controls().get(job['fingerprint'], {}).get('active'))
 
-        message = alert_message(job)
+        message = alert_message(job, self.snapshot())
         if job['is_test'] == 1:
             message = TEST_MESSAGE
         try:
