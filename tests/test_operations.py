@@ -153,6 +153,17 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual(dependency["status"], "degraded")
         self.assertIn("Media", peer["impact"])
 
+    def test_offline_monitored_tunnel_has_user_impact_without_topology_mapping(self) -> None:
+        snapshot = base_snapshot()
+        snapshot["wireguard"][0]["online"] = False
+        with tempfile.TemporaryDirectory() as folder:
+            operations = build_operations(snapshot, AppConfig(), self.make_static(Path(folder)))
+        peer = next(row for row in operations["checks"] if row["id"] == "wireguard-media-node")
+        self.assertTrue(peer["affects_users"])
+        self.assertEqual(operations["overall"]["status"], "unavailable")
+        self.assertEqual(operations["user_impact"]["level"], "confirmed")
+        self.assertIn("monitored tunnel", peer["impact"])
+
     def test_visibility_failure_does_not_claim_user_outage(self) -> None:
         snapshot = base_snapshot()
         snapshot["geoip"] = {"city_available": False, "asn_available": False, "files": []}

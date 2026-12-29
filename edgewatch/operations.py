@@ -320,7 +320,7 @@ def _peer_check(row: dict[str, Any], required_by: list[str]) -> dict[str, Any]:
         impact = (
             f"Configured services depending on {name} may be unavailable: {', '.join(required_by)}."
             if required
-            else f"No configured service dependency currently references {name}."
+            else f"User-facing traffic through the monitored tunnel {name} is unavailable."
         )
         action = "Verify the remote peer service, Internet access, tunnel configuration, and keepalive."
     return _check(
@@ -332,7 +332,7 @@ def _peer_check(row: dict[str, Any], required_by: list[str]) -> dict[str, Any]:
         detail=_text(row.get("error")) or f"Latest observed handshake: {handshake}.",
         impact=impact,
         action=action,
-        affects_users=required and not online,
+        affects_users=not online,
         source="current WireGuard handshake",
     )
 

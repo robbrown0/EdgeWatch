@@ -1,0 +1,5 @@
+Monitored WireGuard peer outages are Critical findings. EdgeWatch retains the configured handshake expiry threshold (`monitoring.peer_stale_seconds`, default 180 seconds); it does not infer a tunnel failure from an idle connection alone. Recovery removes the active finding, and the existing acknowledgement, snooze, retry and call-limit rules continue to apply.
+
+Offline monitored peers count as user-impacting operational outages even when they have no explicit topology-service mapping. Critical-only voice policies therefore include these incidents after their configured escalation delay.
+
+An installation with an explicitly accepted SSH password-authentication risk can set `[security] ssh_password_auth_score = 0` in its configuration or private site overlay. The effective SSH setting remains visible as a zero-point notice with an accepted-risk explanation. The default remains 18 points. This exception does not suppress SSH availability, authentication-failure, direct root-login or firewall findings and does not change sshd or firewall configuration.

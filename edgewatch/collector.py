@@ -1898,11 +1898,14 @@ class Collector:
         sshd = security.get("sshd", {})
         if sshd.get("available"):
             if sshd.get("password_authentication") != SSHD_DISABLED:
+                accepted = self.config.ssh_password_auth_score == 0
                 add(
-                    "high", "Identity", "SSH password authentication is enabled",
-                    f"Effective sshd value is {sshd.get('password_authentication')}.",
-                    "Verify key-based access, then set PasswordAuthentication no and validate sshd before reloading.",
-                    "ssh-password-enabled", 18,
+                    "low" if accepted else "high", "Identity", "SSH password authentication is enabled",
+                    f"Effective sshd value is {sshd.get('password_authentication')}."
+                    + (" Risk accepted by configured policy; SSH activity and availability remain monitored." if accepted else ""),
+                    "Maintain the documented SSH access controls and review this exception if exposure changes."
+                    if accepted else "Verify key-based access, then set PasswordAuthentication no and validate sshd before reloading.",
+                    "ssh-password-enabled", self.config.ssh_password_auth_score,
                 )
             root_login = str(sshd.get("permit_root_login") or "unknown")
             if root_login == "yes":
@@ -2110,10 +2113,10 @@ class Collector:
         offline_peers = [peer for peer in wireguard if not peer.get("online")]
         for peer in offline_peers:
             add(
-                "high", "Tunnel", f"WireGuard peer offline: {peer.get('name')}",
+                "critical", "Tunnel", f"WireGuard peer offline: {peer.get('name')}",
                 f"Last handshake: {peer.get('latest_handshake') or 'never'}.",
                 "Verify the home peer service, Internet access, tunnel configuration, and keepalive.",
-                f"wg-{peer.get('name')}", 10,
+                f"wg-{peer.get('name')}",
             )
 
         for server in plex.get("servers", []):

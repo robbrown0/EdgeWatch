@@ -167,6 +167,7 @@ class AppConfig:
     allowed_public_tcp_ports: frozenset[int] = frozenset({22, 80, 443})
     allowed_public_udp_ports: frozenset[int] = frozenset({443, 51820})
     failed_ssh_warn: int = 10
+    ssh_password_auth_score: int = 18
     connection_warn: int = 250
     disk_warn_percent: float = 85.0
     inode_warn_percent: float = 85.0
@@ -483,6 +484,7 @@ def load_config(path: str | Path) -> AppConfig:
         allowed_public_tcp_ports=_port_set(security.get("allowed_public_tcp_ports"), frozenset({22, 80, 443})),
         allowed_public_udp_ports=_port_set(security.get("allowed_public_udp_ports"), frozenset({443, 51820})),
         failed_ssh_warn=max(1, int(security.get("failed_ssh_warn", 10))),
+        ssh_password_auth_score=max(0, min(100, int(security.get("ssh_password_auth_score", 18)))),
         connection_warn=max(10, int(security.get("connection_warn", 250))),
         disk_warn_percent=float(security.get("disk_warn_percent", 85.0)),
         inode_warn_percent=float(security.get("inode_warn_percent", 85.0)),
