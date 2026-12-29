@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
+import sqlite3
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -22,6 +25,7 @@ from .auth import ADMIN_ROLE, VIEWER_ROLE, AuthContext, auth_context
 from .config import load_config
 from .control import ControlStorage
 from .storage import Storage, read_json
+from .voice import VoiceManager
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = PACKAGE_DIR / "static"
@@ -273,8 +277,23 @@ def create_app(config_path: str | None = None) -> FastAPI:
     index_template = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
 
     arrify = Playback.configured()
+    try:
+        voice = VoiceManager(config, control)
+    except (OSError, sqlite3.Error):
+        logging.getLogger('edgewatch.voice').error('Voice storage unavailable; dashboard will continue without calling')
+        voice = None
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with arrify.lifespan(app):
+            if voice is None:
+                yield
+            else:
+                async with voice.lifespan():
+                    yield
+
     app = FastAPI(
-        lifespan=arrify.lifespan,
+        lifespan=lifespan,
         title="EdgeWatch",
         version=__version__,
         docs_url=None,
@@ -282,6 +301,9 @@ def create_app(config_path: str | None = None) -> FastAPI:
         openapi_url=None,
     )
     arrify.register(app)
+    if voice is not None:
+        voice.register(app, _require_admin)
+    app.state.voice = voice
     release_monitor.register(app)
     app.state.config = config
     app.state.storage = storage
@@ -299,6 +321,8 @@ def create_app(config_path: str | None = None) -> FastAPI:
             "/api/v1/admin/config/apply": ("admin-config-apply", 131072),
             "/api/v1/admin/secrets/reveal": ("admin-secret-reveal", 4096),
             "/api/v1/admin/notifications/test": ("admin-notification-test", 4096),
+            "/api/v1/admin/voice/settings": ("admin-voice-settings", 4096),
+            "/api/v1/admin/voice/test": ("admin-voice-test", 4096),
             "/api/v1/admin/reputation/query": ("admin-reputation-query", 4096),
             "/api/v1/admin/reputation/diagnostics": ("admin-reputation-diagnostics", 2048),
             "/api/v1/admin/protection/policy": ("protection-policy", 4096),

@@ -258,6 +258,8 @@ allowed_hosts = ["localhost", "127.0.0.1"]
                 "/api/v1/admin/config/apply",
                 "/api/v1/admin/secrets/reveal",
                 "/api/v1/admin/notifications/test",
+                "/api/v1/admin/voice/settings",
+                "/api/v1/admin/voice/test",
                 "/api/v1/admin/reputation/query",
                 "/api/v1/admin/protection/policy",
                 "/api/v1/admin/protection/block",
