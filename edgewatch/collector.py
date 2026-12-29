@@ -60,6 +60,7 @@ from .threats import (
     merge_threat_assessments,
     threat_findings,
 )
+from .voice_listener import managed_voice_listener
 
 CommandRunner = Callable[[list[str], float], tuple[int, str, str]]
 
@@ -609,6 +610,9 @@ class Collector:
                 if protocol == "tcp"
                 else item.port in self.config.allowed_public_udp_ports
             )
+            managed_voice = managed_voice_listener(protocol, item.port, item.pid,
+                                                   voice_root=self.config.data_dir / 'control' / 'callcentric')
+            allowed = allowed or managed_voice
             row = {
                 "protocol": protocol,
                 "host": item.host,
@@ -620,6 +624,9 @@ class Collector:
                 "allowed": allowed or not item.public_bind,
             }
             rows.append(row)
+            if managed_voice:
+                row['service'] = 'EdgeWatch SIP' if item.port == 5072 else 'EdgeWatch voice media'
+                row['managed_by'] = 'edgewatch-web.service'
             if item.public_bind and not allowed:
                 unexpected.append(row)
         return rows, unexpected

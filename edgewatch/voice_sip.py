@@ -1,4 +1,4 @@
-"""On-demand SIP user agent. No PBX, daemon, browser credential, or inbound API."""
+"""Persistent SIP endpoint supervised by the existing web service."""
 from __future__ import annotations
 
 import array
@@ -11,17 +11,28 @@ import sys
 import tempfile
 import time
 import wave
-from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
 MODULE_DIR = Path('/usr/lib/baresip/modules')
 MODULES = ('g711', 'aubridge', 'aufile', 'account', 'menu', 'ctrl_tcp')
+NEURAL_PYTHON = Path('/opt/edgewatch/voice-runtime/bin/python')
+NEURAL_MODEL = Path('/opt/edgewatch/voice-models/en_US-ljspeech-medium.onnx')
+NEURAL_HELPER = Path('/opt/edgewatch/voice-runtime/synthesize.py')
+NEURAL_PREVIEW = Path('/opt/edgewatch/voice-models/preview.wav')
+
+
+def neural_voice_available() -> bool:
+    try:
+        return (NEURAL_PYTHON.is_file() and NEURAL_HELPER.is_file()
+                and NEURAL_MODEL.is_file() and Path(str(NEURAL_MODEL) + '.json').is_file())
+    except OSError:
+        return False
 
 
 def dependencies() -> dict[str, bool]:
     return {'sip_client': bool(shutil.which('baresip')),
-            'speech': bool(shutil.which('espeak-ng')),
+            'speech': neural_voice_available() or bool(shutil.which('espeak-ng')),
             'sip_modules': all((MODULE_DIR / (name + '.so')).is_file() for name in MODULES)}
 
 
@@ -76,9 +87,17 @@ def speech_file(directory: Path, message: str) -> None:
     """Local speech only. Pad the prompt so EOF cannot end an acknowledgement call."""
     path = directory / 'spoken.wav'
     # Fixed executable and arguments; untrusted alert text is provided only on stdin.
-    subprocess.run([shutil.which('espeak-ng') or '/usr/bin/espeak-ng', '-v', 'en-us', '-s', '160',  # nosec B603
-                    '-w', str(path), '--stdin'], input=message.encode(), check=True, timeout=15,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if neural_voice_available():
+        command = [str(NEURAL_PYTHON), str(NEURAL_HELPER), str(NEURAL_MODEL), str(path)]
+        try:
+            subprocess.run(command, input=message.encode(), check=True, timeout=45,  # nosec B603
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            path.unlink(missing_ok=True)
+    if not path.exists():
+        subprocess.run([shutil.which('espeak-ng') or '/usr/bin/espeak-ng', '-v', 'en-us', '-s', '160',  # nosec B603
+                        '-w', str(path), '--stdin'], input=message.encode(), check=True, timeout=15,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with wave.open(str(path), 'rb') as source:
         params = source.getparams()
         audio = source.readframes(source.getnframes())
@@ -107,103 +126,239 @@ def speech_file(directory: Path, message: str) -> None:
 
 
 class SipDialer:
-    # Overridden only by the local SIP regression; never taken from browser input.
+    """One registered SIP endpoint, owned and supervised by the web worker."""
     domain = 'callcentric.com'
-    register_seconds = 60
+    register_seconds = 300
+    sip_listen = '0.0.0.0:5072'
     ring_seconds = 35
     answer_seconds = 45
 
-    def __call__(self, settings: dict, message: str, keep_going: Callable[[], bool], root: Path) -> str:
-        if not all(dependencies().values()):
-            return 'dependencies_missing'
-        with tempfile.TemporaryDirectory(prefix='call-', dir=root) as temporary:
-            directory = Path(temporary)
-            speech_file(directory, message)
-            if not keep_going():
-                return 'cancelled'
-            with socket.socket() as reservation:
-                reservation.bind(('127.0.0.1', 0))
-                port = reservation.getsockname()[1]
-            config = '\n'.join([
-                f'module_path {MODULE_DIR}', 'sip_listen 0.0.0.0:0',
-                'call_max_calls 1', 'call_local_timeout 35', 'rtp_ports 42000-42009',
-                'audio_player aubridge,discard', 'audio_source aubridge,silence',
-                'audio_alert aubridge,discard', 'ausrc_srate 8000', 'ausrc_channels 1',
-                'auplay_srate 8000', 'auplay_channels 1', 'audio_level no',
-                'module g711.so', 'module aubridge.so', 'module aufile.so',
-                'module_tmp account.so', 'module_app menu.so', 'module_app ctrl_tcp.so',
-                f'ctrl_tcp_listen 127.0.0.1:{port}', 'redial_attempts 0', '',
-            ])
-            private_write(directory / 'config', config)
-            account = (f'<sip:{settings["username"]}@{self.domain};transport=udp>;'
-                       f'auth_user={settings["username"]};auth_pass="{settings["password"]}";'
-                       f'regint={self.register_seconds};answermode=manual;'
-                       'audio_codecs=PCMU/8000/1,PCMA/8000/1;call_transfer=no;mwi=no\n')
-            private_write(directory / 'accounts', account)
-            # Shell-free child with a generated private configuration directory.
-            process = subprocess.Popen([shutil.which('baresip') or '/usr/bin/baresip', '-f', str(directory)],  # nosec B603
-                                       cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                       stderr=subprocess.DEVNULL, start_new_session=True)
-            connection = None
+    def __init__(self):
+        self.process = None
+        self.connection = None
+        self.wire = None
+        self.temporary = None
+        self.directory = None
+        self.account_key = None
+        self.registered = False
+        self.registered_at = None
+        self.state = 'disconnected'
+        self.retry_at = 0.0
+        self.failures = 0
+        self.last_call_code = None
+
+    def status(self):
+        state = 'disconnected' if self.process is not None and self.process.poll() is not None else self.state
+        return {'state': state, 'registered_at': self.registered_at,
+                'last_call_code': self.last_call_code}
+
+    def close(self):
+        if self.wire is not None:
+            with suppress(OSError):
+                self.wire.send('hangup')
+        if self.connection is not None:
+            self.connection.close()
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
             try:
-                startup = time.monotonic() + 8
-                while connection is None:
-                    if not keep_going():
-                        return 'cancelled'
-                    if process.poll() is not None:
-                        return 'sip_start_failed'
-                    try:
-                        connection = socket.create_connection(('127.0.0.1', port), timeout=0.3)
-                    except OSError:
-                        if time.monotonic() >= startup:
-                            return 'sip_start_timeout'
-                        time.sleep(0.1)
-                connection.settimeout(0.25)
-                wire = Netstrings(connection)
+                self.process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=3)
+        if self.temporary is not None:
+            self.temporary.cleanup()
+        self.process = self.connection = self.wire = self.temporary = self.directory = None
+        self.registered = False
+        self.state = 'disconnected'
+
+    def _failed(self, result):
+        self.close()
+        self.state = result
+        self.failures = min(self.failures + 1, 4)
+        self.retry_at = time.monotonic() + min(300, 30 * (2 ** self.failures))
+        return result
+
+    def _event(self, event):
+        kind = event.get('type')
+        if kind in {'CALL_PROGRESS', 'CALL_RINGING', 'CALL_CLOSED'}:
+            first = str(event.get('param', '')).split(' ', 1)[0]
+            if first.isdigit() and 100 <= int(first) <= 699:
+                self.last_call_code = int(first)
+        if kind == 'REGISTER_OK':
+            self.registered = True
+            self.registered_at = int(time.time())
+            self.state = 'registered'
+            self.failures = 0
+        elif kind == 'REGISTER_FAIL':
+            self.registered = False
+            self.state = 'registration_failed'
+        elif kind == 'CALL_INCOMING' and self.wire is not None:
+            # This extension is outbound-only; never answer or bridge an incoming call.
+            self.wire.send('hangup')
+
+    def _drain(self, seconds=0.05):
+        deadline = time.monotonic() + seconds
+        while self.wire is not None and time.monotonic() < deadline:
+            event = self.wire.receive()
+            if event is None:
+                break
+            self._event(event)
+
+    def _ensure(self, settings, root, keep_going):
+        key = (settings.get('username', ''), settings.get('password', ''), self.domain)
+        if not all(key[:2]):
+            self.close()
+            self.account_key = None
+            return 'disconnected'
+        if key != self.account_key:
+            self.close()
+            self.account_key = key
+            self.retry_at = 0
+            self.failures = 0
+        if self.process is not None and self.process.poll() is None:
+            self._drain()
+            if self.registered:
+                return 'registration_ok'
+            return self._failed('registration_failed')
+        if self.process is not None:
+            self.close()
+        if time.monotonic() < self.retry_at:
+            return self.state
+        dep = dependencies()
+        if not dep['sip_client'] or not dep['sip_modules']:
+            return self._failed('dependencies_missing')
+        self.temporary = tempfile.TemporaryDirectory(prefix='sip-session-', dir=root)
+        self.directory = Path(self.temporary.name)
+        with socket.socket() as reservation:
+            reservation.bind(('127.0.0.1', 0))
+            port = reservation.getsockname()[1]
+        config = '\n'.join([
+            f'module_path {MODULE_DIR}', f'sip_listen {self.sip_listen}',
+            'call_max_calls 1', 'call_local_timeout 35', 'rtp_ports 42000-42009',
+            'audio_player aubridge,discard', 'audio_source aubridge,silence',
+            'audio_alert aubridge,discard', 'ausrc_srate 8000', 'ausrc_channels 1',
+            'auplay_srate 8000', 'auplay_channels 1', 'audio_level no',
+            'module g711.so', 'module aubridge.so', 'module aufile.so',
+            'module_tmp account.so', 'module_app menu.so', 'module_app ctrl_tcp.so',
+            f'ctrl_tcp_listen 127.0.0.1:{port}', 'redial_attempts 0', '',
+        ])
+        private_write(self.directory / 'config', config)
+        private_write(self.directory / 'accounts', '')
+        self.state = 'registering'
+        self.process = subprocess.Popen(  # nosec B603
+            [shutil.which('baresip') or '/usr/bin/baresip', '-f', str(self.directory)],
+            cwd=self.directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True,
+        )
+        startup = time.monotonic() + 8
+        while self.connection is None:
+            if not keep_going():
+                self.close()
+                return 'cancelled'
+            if self.process.poll() is not None:
+                return self._failed('sip_start_failed')
+            try:
+                self.connection = socket.create_connection(('127.0.0.1', port), timeout=0.3)
+            except OSError:
+                if time.monotonic() >= startup:
+                    return self._failed('sip_start_timeout')
+                time.sleep(0.1)
+        self.connection.settimeout(0.25)
+        self.wire = Netstrings(self.connection)
+        account = (f'<sip:{settings["username"]}@{self.domain};transport=udp>;'
+                   f'auth_user={settings["username"]};auth_pass="{settings["password"]}";'
+                   f'regint={self.register_seconds};answermode=manual;'
+                   'audio_codecs=PCMU/8000/1,PCMA/8000/1;call_transfer=no;mwi=no')
+        self.wire.send('uanew', account)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if not keep_going():
+                self.close()
+                return 'cancelled'
+            event = self.wire.receive()
+            if not event:
+                continue
+            self._event(event)
+            if self.registered:
+                return 'registration_ok'
+            if event.get('type') == 'REGISTER_FAIL':
+                return self._failed('registration_failed')
+            if event.get('response') and event.get('token') == 'uanew':
+                if not event.get('ok'):
+                    return self._failed('registration_failed')
+                if self.register_seconds == 0:
+                    self.registered = True
+                    self.state = 'registered'
+                    return 'registration_ok'
+        return self._failed('registration_timeout')
+
+    def maintain(self, settings, root, keep_going):
+        try:
+            return self._ensure(settings, root, keep_going)
+        except (OSError, ValueError):
+            return self._failed('transport_failed')
+
+    def registration(self, settings, keep_going, root):
+        # An explicit check repeats the provider handshake and then keeps the endpoint online.
+        self.close()
+        self.retry_at = 0
+        return self.maintain(settings, root, keep_going)
+
+    def __call__(self, settings, message, keep_going, root):
+        ready = self.maintain(settings, root, keep_going)
+        if ready != 'registration_ok':
+            return ready
+        if not dependencies()['speech']:
+            return 'dependencies_missing'
+        speech_file(self.directory, message)
+        if not keep_going():
+            return 'cancelled'
+        self._drain()
+        digits = settings['destination'][1:]
+        number = digits if digits.startswith('1') else '011' + digits
+        self.last_call_code = None
+        self.wire.send('dial', f'sip:{number}@{self.domain}')
+        deadline = time.monotonic() + self.ring_seconds
+        answered = False
+        call_id = None
+        try:
+            while time.monotonic() < deadline:
                 if not keep_going():
                     return 'cancelled'
-                # Callcentric uses 1+NANP numbers or 011+country-code international dialing.
-                digits = settings['destination'][1:]
-                dial_number = digits if digits.startswith('1') else '011' + digits
-                wire.send('dial', f'sip:{dial_number}@{self.domain}')
-                deadline = time.monotonic() + self.ring_seconds
-                answered = False
-                call_id = None
-                while time.monotonic() < deadline:
-                    if not keep_going():
-                        return 'cancelled'
-                    event = wire.receive()
-                    if not event:
-                        continue
-                    kind = event.get('type')
-                    if kind == 'CALL_INCOMING':
-                        return 'incoming_rejected'
-                    if event.get('response') and event.get('token') == 'dial' and not event.get('ok'):
-                        return 'dial_failed'
-                    if kind == 'REGISTER_FAIL' and not answered:
-                        return 'registration_failed'
-                    if kind == 'CALL_ESTABLISHED':
-                        call_id = event.get('id')
-                        answered = True
-                        deadline = time.monotonic() + self.answer_seconds
-                        wire.send('ausrc', 'aufile,prompt.wav')
-                    if kind == 'CALL_DTMF_START' and answered and event.get('id') == call_id:
-                        if event.get('param') == '1':
-                            return 'acknowledged'
-                        if event.get('param') == '9':
-                            return 'snoozed'
-                    if kind == 'CALL_CLOSED':
-                        return 'unacknowledged' if answered else 'not_answered'
-                return 'unacknowledged' if answered else 'not_answered'
-            finally:
-                if connection is not None:
-                    with suppress(OSError):
-                        Netstrings(connection).send('hangup')
-                    connection.close()
-                if process.poll() is None:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=3)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait(timeout=3)
+                event = self.wire.receive()
+                if not event:
+                    continue
+                self._event(event)
+                kind = event.get('type')
+                if event.get('response') and event.get('token') == 'dial' and not event.get('ok'):
+                    return 'dial_failed'
+                if kind == 'REGISTER_FAIL':
+                    return 'registration_failed'
+                if kind == 'CALL_ESTABLISHED':
+                    self.last_call_code = 200
+                    answered = True
+                    call_id = event.get('id')
+                    deadline = time.monotonic() + self.answer_seconds
+                    self.wire.send('ausrc', 'aufile,prompt.wav')
+                if kind == 'CALL_DTMF_START' and answered and event.get('id') == call_id:
+                    if event.get('param') == '1':
+                        return 'acknowledged'
+                    if event.get('param') == '9':
+                        return 'snoozed'
+                if kind == 'CALL_CLOSED':
+                    first = str(event.get('param', '')).split(' ', 1)[0]
+                    if first.isdigit() and 300 <= int(first) <= 699:
+                        self.last_call_code = int(first)
+                    if (not answered and self.last_call_code is not None and self.last_call_code >= 300
+                            and self.last_call_code not in {408, 480, 486, 487}):
+                        return 'provider_rejected'
+                    return 'unacknowledged' if answered else 'not_answered'
+            return 'unacknowledged' if answered else 'not_answered'
+        finally:
+            if self.wire is not None:
+                with suppress(OSError):
+                    self.wire.send('hangup')
+                    self.wire.send('ausrc', 'aubridge,silence')
+            # Keep the account and automatic SIP registration refresh alive between calls.
+            for name in ('prompt.wav', 'spoken.wav'):
+                (self.directory / name).unlink(missing_ok=True)

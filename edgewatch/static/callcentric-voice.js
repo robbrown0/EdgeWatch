@@ -51,7 +51,7 @@
         inputs[key] = input;
         form.append(wrapper);
       }
-      field("enabled", "Enable automatic voice alerts", "checkbox", "Test calls can be placed while automatic alerts are off.");
+      field("enabled", "Enable automatic voice alerts", "checkbox", "The SIP connection stays registered while automatic alerts are off. Test calls remain available.");
       field("username", "Callcentric SIP username", "text", "Full 1777 account number with the extension suffix, when used.");
       field("password", "SIP password", "password", "Stored server-side. A blank field keeps the saved password.");
       field("clear_password", "Remove saved password", "checkbox", "Turn automatic alerts off before removing credentials.");
@@ -79,8 +79,18 @@
       save.type = "submit";
       const test = node("button", "Call my saved number", "edgewatch-management-secondary");
       test.type = "button";
-      actions.append(save, test);
+      const registration = node("button", "Check registration", "edgewatch-management-secondary");
+      registration.type = "button";
+      actions.append(save, registration, test);
       form.append(actions);
+      const connectionState = node("p", "", "voice-status");
+      connectionState.setAttribute("role", "status");
+      const voiceName = node("p", "", "voice-engine-name");
+      const voicePreview = node("audio", "", "voice-preview");
+      voicePreview.controls = true;
+      voicePreview.preload = "none";
+      voicePreview.src = "/api/v1/admin/voice/preview";
+      voicePreview.setAttribute("aria-label", "Preview the alert voice");
       const history = node("div", "", "voice-history");
       function update(data) {
         const ready = data.configured && Object.values(data.dependencies).every(Boolean);
@@ -89,11 +99,33 @@
           : data.settings.enabled ? "Automatic calling enabled." : "Ready for a test — automatic calling is off.");
         if (data.settings.enabled && !data.snapshot_fresh) status.textContent += " Waiting for fresh monitoring data.";
         test.disabled = !ready;
+        registration.disabled = !(data.registration_ready && data.dependencies.sip_client && data.dependencies.sip_modules);
+        const result = data.registration?.result || "not_checked";
+        const stamp = data.registration?.ts ? new Date(data.registration.ts * 1000).toLocaleString() : "";
+        const connection = data.connection?.state;
+        connectionState.textContent = connection === "registered" ? "Connected to Callcentric · SIP extension registered"
+          : connection === "registering" ? "Connecting to Callcentric…"
+          : connection === "registration_failed" ? "Callcentric registration failed. Retrying automatically."
+          : connection === "registration_timeout" ? "Callcentric registration timed out. Retrying automatically."
+          : result === "registration_ok" ? "Last registration verified · " + stamp
+          : result === "registration_checking" ? "Checking Callcentric registration…"
+          : result === "registration_failed" ? "Registration failed. Check the saved SIP credentials and Callcentric extension settings."
+          : result === "registration_timeout" ? "Registration timed out. Check network access to Callcentric."
+          : "Registration has not been checked for these settings.";
+        connectionState.append(node("small", " EdgeWatch keeps the SIP extension registered and renews it automatically. Removing the saved SIP credentials disconnects it."));
+        if (data.connection?.last_call_code >= 300) {
+          connectionState.append(node("small", "Last outgoing call returned SIP " + data.connection.last_call_code + "."));
+        }
+        voiceName.textContent = "Message voice: " + (data.voice?.name || "Standard local voice");
+        voicePreview.hidden = !data.voice?.preview_available;
         history.replaceChildren(node("h3", "Recent voice activity"));
         const list = node("ul");
         for (const entry of data.history) {
-          const label = String(entry.result).replaceAll("_", " ");
-          list.append(node("li", new Date(entry.ts * 1000).toLocaleString() + " · " + label));
+          const label = entry.result === "unacknowledged" ? "Call connected; no keypad acknowledgement received"
+            : entry.result === "not_answered" ? "Call ended before a connection was established"
+            : entry.result === "provider_rejected" ? "Callcentric rejected the outgoing call"
+            : String(entry.result).replaceAll("_", " ");
+          list.append(node("li", new Date(entry.ts * 1000).toLocaleString() + " · " + label + (entry.sip_status ? " · SIP " + entry.sip_status : "")));
         }
         history.append(data.history.length ? list : node("p", "No voice calls yet."));
       }
@@ -122,7 +154,15 @@
         } catch (error) { status.textContent = error.message; }
         finally { test.disabled = false; }
       });
-      panel.append(form, history);
+      registration.addEventListener("click", async () => {
+        registration.disabled = true;
+        try {
+          const result = await api("/register", "admin-voice-register", {});
+          connectionState.textContent = result.detail;
+        } catch (error) { connectionState.textContent = error.message; }
+        finally { registration.disabled = false; }
+      });
+      panel.append(form, connectionState, voiceName, voicePreview, history);
       update(initial);
       const interval = setInterval(async () => {
         if (!panel.isConnected) { clearInterval(interval); return; }

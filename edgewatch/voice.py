@@ -16,9 +16,10 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 
 from fastapi import HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .voice_sip import SipDialer, dependencies
+from .voice_sip import NEURAL_PREVIEW, SipDialer, dependencies, neural_voice_available
 
 LOG = logging.getLogger('edgewatch.voice')
 DEFAULTS = {'enabled': False, 'username': '', 'password': '', 'destination': '',  # nosec B105
@@ -26,7 +27,7 @@ DEFAULTS = {'enabled': False, 'username': '', 'password': '', 'destination': '',
             'daily_limit': 10, 'minimum_severity': 'critical', 'revision': '', 'armed_at': 0}
 RESULTS = {'acknowledged', 'snoozed', 'cancelled', 'not_answered', 'unacknowledged',
            'dependencies_missing', 'sip_start_failed', 'sip_start_timeout', 'incoming_rejected',
-           'dial_failed', 'registration_failed', 'transport_failed'}
+           'dial_failed', 'registration_failed', 'registration_ok', 'registration_timeout', 'provider_rejected', 'transport_failed'}
 SCHEMA = '''
 PRAGMA journal_mode=DELETE;
 CREATE TABLE IF NOT EXISTS incidents (
@@ -38,6 +39,7 @@ CREATE TABLE IF NOT EXISTS incidents (
 CREATE TABLE IF NOT EXISTS calls (
  id INTEGER PRIMARY KEY AUTOINCREMENT, fingerprint TEXT NOT NULL, ts INTEGER NOT NULL,
  result TEXT NOT NULL, actor TEXT NOT NULL DEFAULT ''
+ ,config_revision TEXT NOT NULL DEFAULT '', sip_status INTEGER
 );
 CREATE INDEX IF NOT EXISTS calls_ts ON calls(ts);
 '''
@@ -69,12 +71,18 @@ class VoiceManager:
         self.settings_path = self.root / 'settings.json'
         self.database_path = self.root / 'voice.db'
         self.dialer = dialer or SipDialer()
+        self.manage_connection = dialer is None
         self.clock = clock
         self.stop = threading.Event()
         self.lock = threading.RLock()
         self.error = ''
         with self.connect() as db:
             db.executescript(SCHEMA)
+            columns = {row['name'] for row in db.execute('PRAGMA table_info(calls)')}
+            if 'config_revision' not in columns:
+                db.execute("ALTER TABLE calls ADD COLUMN config_revision TEXT NOT NULL DEFAULT ''")
+            if 'sip_status' not in columns:
+                db.execute('ALTER TABLE calls ADD COLUMN sip_status INTEGER')
 
     @contextmanager
     def connect(self):
@@ -193,7 +201,7 @@ class VoiceManager:
         now = int(self.clock())
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            if db.execute("SELECT 1 FROM incidents WHERE is_test=1 AND state IN ('pending','calling')").fetchone():
+            if db.execute("SELECT 1 FROM incidents WHERE is_test<>0 AND state IN ('pending','calling')").fetchone():
                 raise ValueError('A test call is already pending')
             if db.execute("SELECT 1 FROM calls WHERE fingerprint<>'' AND ts>?", (now - 60,)).fetchone():
                 raise ValueError('Wait at least one minute between calls')
@@ -205,43 +213,75 @@ class VoiceManager:
         self.audit('test_requested', actor)
         return {'queued': True, 'detail': 'A test call will be placed to the saved destination'}
 
+    def request_registration(self, actor: str) -> dict:
+        settings = self.settings()
+        dep = dependencies()
+        if not settings['username'] or not settings['password'] or not dep['sip_client'] or not dep['sip_modules']:
+            raise ValueError('Save the SIP username and password before checking registration')
+        now = int(self.clock())
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute("SELECT 1 FROM incidents WHERE is_test<>0 AND state IN ('pending','calling')").fetchone():
+                raise ValueError('A registration check or test call is already pending')
+            if db.execute("SELECT 1 FROM calls WHERE result LIKE 'registration_%' AND ts>?", (now - 30,)).fetchone():
+                raise ValueError('Wait thirty seconds between registration checks')
+            fingerprint = 'registration:' + uuid.uuid4().hex
+            db.execute('INSERT INTO incidents(fingerprint,title,category,severity,first_seen,last_seen,next_at,is_test) '
+                       "VALUES(?,?,?,'critical',?,?,?,2)", (fingerprint, 'Callcentric registration check', 'Registration', now, now, now))
+        self.audit('registration_requested', actor)
+        return {'queued': True, 'detail': 'Checking the saved SIP registration. No phone call will be placed.'}
+
     def status(self) -> dict:
         settings = self.settings()
         with self.connect() as db:
-            history = [dict(row) for row in db.execute('SELECT id,ts,result,actor FROM calls ORDER BY id DESC LIMIT 12')]
+            history = [dict(row) for row in db.execute('SELECT id,ts,result,actor,sip_status FROM calls ORDER BY id DESC LIMIT 12')]
             pending = db.execute("SELECT COUNT(*) FROM incidents WHERE state IN ('pending','calling')").fetchone()[0]
+            registration = db.execute("SELECT ts,result FROM calls WHERE config_revision=? AND result LIKE 'registration_%' ORDER BY id DESC LIMIT 1",
+                                      (settings['revision'],)).fetchone()
         safe = {key: value for key, value in settings.items() if key not in {'password', 'revision', 'armed_at'}}
         return {'settings': safe, 'password_configured': bool(settings['password']),
                 'configured': bool(self.configured(settings)), 'dependencies': dependencies(),
                 'history': history, 'pending': pending, 'worker_error': self.error,
-                'snapshot_fresh': self.snapshot() is not None}
+                'snapshot_fresh': self.snapshot() is not None,
+                'connection': self.dialer.status() if self.manage_connection else {'state': 'disconnected'},
+                'registration': dict(registration) if registration is not None else {'result': 'not_checked', 'ts': None},
+                'registration_ready': bool(settings['username'] and settings['password']),
+                'voice': {'professional': neural_voice_available(),
+                          'preview_available': neural_voice_available(),
+                          'name': 'Professional US English · local neural voice' if neural_voice_available() else 'Standard local voice'}}
 
     def tick(self) -> None:
         settings = self.settings()
+        if self.manage_connection:
+            self.dialer.maintain(settings, self.root, lambda: not self.stop.is_set())
         now = int(self.clock())
         snapshot = self.snapshot()
         if snapshot is not None:
             self.reconcile(snapshot, settings, now)
-        if not self.configured(settings) or not all(dependencies().values()):
+        dep = dependencies()
+        if not settings['username'] or not settings['password'] or not dep['sip_client'] or not dep['sip_modules']:
             return
+        calls_ready = bool(self.configured(settings) and all(dep.values()))
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            # Reserve attempts before dialing, including failures and process interruptions.
-            if db.execute("SELECT COUNT(*) FROM calls WHERE fingerprint<>'' AND ts>?", (now - 86400,)).fetchone()[0] >= settings['daily_limit']:
-                return
-            if db.execute("SELECT 1 FROM calls WHERE fingerprint<>'' AND ts>?", (now - 60,)).fetchone():
-                return
             job = db.execute("SELECT * FROM incidents WHERE state='pending' AND next_at<=? AND "
-                             '(is_test=1 OR (? AND ? AND attempts<? AND first_seen<=?)) '
+                             '(is_test=2 OR (is_test=1 AND ?) OR (? AND ? AND ? AND is_test=0 AND attempts<? AND first_seen<=?)) '
                              'ORDER BY is_test DESC,next_at LIMIT 1',
-                             (now, settings['enabled'], snapshot is not None, settings['max_attempts'],
+                             (now, calls_ready, calls_ready, settings['enabled'], snapshot is not None, settings['max_attempts'],
                               now - settings['delay_seconds'])).fetchone()
             if job is None or (not job['is_test'] and now < settings['armed_at'] + settings['delay_seconds']):
                 return
             job = dict(job)
+            registration_only = job['is_test'] == 2
+            # Reserve attempts before dialing, including failures and process interruptions.
+            if not registration_only and db.execute("SELECT COUNT(*) FROM calls WHERE fingerprint<>'' AND ts>?", (now - 86400,)).fetchone()[0] >= settings['daily_limit']:
+                return
+            if not registration_only and db.execute("SELECT 1 FROM calls WHERE fingerprint<>'' AND ts>?", (now - 60,)).fetchone():
+                return
             db.execute("UPDATE incidents SET state='calling',attempts=attempts+1 WHERE fingerprint=?", (job['fingerprint'],))
-            call_id = db.execute("INSERT INTO calls(fingerprint,ts,result) VALUES(?,?,'calling')",
-                                 (job['fingerprint'], now)).lastrowid
+            call_id = db.execute('INSERT INTO calls(fingerprint,ts,result,config_revision) VALUES(?,?,?,?)',
+                                 ('' if registration_only else job['fingerprint'], now,
+                                  'registration_checking' if registration_only else 'calling', settings['revision'])).lastrowid
         def keep_going():
             if self.stop.is_set():
                 return False
@@ -256,10 +296,18 @@ class VoiceManager:
                         and not self.control.controls().get(job['fingerprint'], {}).get('active'))
 
         title = ' '.join(str(job['title']).split())[:200]
-        message = ('EdgeWatch alert. ' + title + '. Press 1 to acknowledge. '
-                   'Press 9 to pause voice calls for fifteen minutes.')
+        message = ('This is EdgeWatch. An infrastructure alert requires your attention. ' + title + '. '
+                   'Press one to acknowledge this alert, or press nine to pause voice calls for fifteen minutes.')
+        if job['is_test'] == 1:
+            message = ('Hello. This is a test of the EdgeWatch monitoring system. '
+                       'Press one to confirm you received this call, or press nine to test the snooze control.')
         try:
-            result = self.dialer(settings, message, keep_going, self.root) if keep_going() else 'cancelled'
+            if not keep_going():
+                result = 'cancelled'
+            elif registration_only:
+                result = self.dialer.registration(settings, keep_going, self.root)
+            else:
+                result = self.dialer(settings, message, keep_going, self.root)
             if result not in RESULTS:
                 result = 'transport_failed'
         except Exception:
@@ -275,7 +323,8 @@ class VoiceManager:
         terminal = bool(job['is_test'] or result == 'acknowledged')
         next_at = now + (900 if result == 'snoozed' else settings['retry_seconds'])
         with self.connect() as db:
-            db.execute('UPDATE calls SET result=? WHERE id=?', (result, call_id))
+            sip_status = self.dialer.status().get('last_call_code') if self.manage_connection and not registration_only else None
+            db.execute('UPDATE calls SET result=?,sip_status=? WHERE id=?', (result, sip_status, call_id))
             db.execute('UPDATE incidents SET state=?,result=?,next_at=? WHERE fingerprint=?',
                        ('done' if terminal else 'pending', result, next_at, job['fingerprint']))
             db.execute("DELETE FROM calls WHERE ts<?", (now - 90 * 86400,))
@@ -300,11 +349,11 @@ class VoiceManager:
         try:
             self.stop.clear()
             # Clean credentials from interrupted child processes only after owning the worker lease.
-            for directory in self.root.glob('call-*'):
+            for directory in [*self.root.glob('call-*'), *self.root.glob('sip-session-*')]:
                 if directory.is_dir() and not directory.is_symlink():
                     shutil.rmtree(directory)
             with self.connect() as db:
-                db.execute("UPDATE calls SET result='interrupted' WHERE result='calling'")
+                db.execute("UPDATE calls SET result='interrupted' WHERE result IN ('calling','registration_checking')")
                 db.execute("UPDATE incidents SET state='pending',next_at=? WHERE state='calling'",
                            (int(self.clock()) + 300,))
         except (OSError, sqlite3.Error):
@@ -330,9 +379,18 @@ class VoiceManager:
         finally:
             self.stop.set()
             await task
+            if self.manage_connection:
+                self.dialer.close()
             lease.close()
 
     def register(self, app, require_admin) -> None:
+        @app.get('/api/v1/admin/voice/preview', include_in_schema=False)
+        async def preview(request: Request):
+            require_admin(request)
+            if not neural_voice_available() or not NEURAL_PREVIEW.is_file():
+                raise HTTPException(status_code=404, detail='Professional voice preview is not installed')
+            return FileResponse(NEURAL_PREVIEW, media_type='audio/wav')
+
         @app.get('/api/v1/admin/voice', include_in_schema=False)
         async def status(request: Request):
             require_admin(request)
@@ -351,5 +409,13 @@ class VoiceManager:
             actor = require_admin(request).actor
             try:
                 return await asyncio.to_thread(self.request_test, actor)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        @app.post('/api/v1/admin/voice/register', include_in_schema=False)
+        async def registration(_change: VoiceTestChange, request: Request):
+            actor = require_admin(request).actor
+            try:
+                return await asyncio.to_thread(self.request_registration, actor)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc

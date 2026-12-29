@@ -323,6 +323,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
             "/api/v1/admin/notifications/test": ("admin-notification-test", 4096),
             "/api/v1/admin/voice/settings": ("admin-voice-settings", 4096),
             "/api/v1/admin/voice/test": ("admin-voice-test", 4096),
+            "/api/v1/admin/voice/register": ("admin-voice-register", 4096),
             "/api/v1/admin/reputation/query": ("admin-reputation-query", 4096),
             "/api/v1/admin/reputation/diagnostics": ("admin-reputation-diagnostics", 2048),
             "/api/v1/admin/protection/policy": ("protection-policy", 4096),

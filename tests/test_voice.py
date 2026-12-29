@@ -169,6 +169,40 @@ class VoiceTests(unittest.TestCase):
         self.advance(121)
         self.dialer.assert_not_called()
 
+    def test_registration_check_needs_no_destination_or_phone_call_allowance(self):
+        self.manager.save(VoiceSettingsChange(username='17770000000101', password='test-only-password', daily_limit=1), 'admin')
+        with self.manager.connect() as db:
+            db.execute("INSERT INTO calls(fingerprint,ts,result) VALUES('used-allowance',?,'not_answered')", (int(self.clock()),))
+        self.dialer.registration.return_value = 'registration_ok'
+        self.manager.request_registration('admin')
+        with self.assertRaises(ValueError):
+            self.manager.request_registration('admin')
+        self.manager.tick()
+        self.dialer.assert_not_called()
+        self.dialer.registration.assert_called_once()
+        self.assertEqual(self.manager.status()['registration']['result'], 'registration_ok')
+        with self.manager.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM calls WHERE fingerprint<>''").fetchone()[0], 1)
+
+    def test_registration_proof_is_invalidated_by_a_settings_change(self):
+        self.configure()
+        self.dialer.registration.return_value = 'registration_ok'
+        self.manager.request_registration('admin')
+        self.manager.tick()
+        self.assertEqual(self.manager.status()['registration']['result'], 'registration_ok')
+        self.configure()
+        self.assertEqual(self.manager.status()['registration']['result'], 'not_checked')
+
+    def test_existing_call_history_database_migrates_without_losing_history(self):
+        with self.manager.connect() as db:
+            db.execute('DROP TABLE calls')
+            db.execute("CREATE TABLE calls(id INTEGER PRIMARY KEY AUTOINCREMENT,fingerprint TEXT NOT NULL,ts INTEGER NOT NULL,result TEXT NOT NULL,actor TEXT NOT NULL DEFAULT '')")
+            db.execute("INSERT INTO calls(fingerprint,ts,result) VALUES('prior-call',100,'not_answered')")
+        upgraded = VoiceManager(self.config, self.control, self.dialer, self.clock)
+        self.assertEqual(upgraded.status()['history'][0]['result'], 'not_answered')
+        with upgraded.connect() as db:
+            self.assertIn('config_revision', {row['name'] for row in db.execute('PRAGMA table_info(calls)')})
+
 
 class VoiceWebTests(unittest.IsolatedAsyncioTestCase):
     async def test_optional_voice_storage_failure_does_not_disable_dashboard(self):
@@ -201,6 +235,9 @@ class VoiceWebTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(b'secret-only', result[2])
             self.assertTrue(json.loads(result[2])['password_configured'])
             self.assertEqual((await asgi_request(app, 'POST', '/api/v1/admin/voice/settings', headers={**headers, 'origin': 'https://evil.example'}, body=data))[0], 403)
+            register_headers = {**headers, 'x-edgewatch-action': 'admin-voice-register'}
+            self.assertEqual((await asgi_request(app, 'POST', '/api/v1/admin/voice/register', headers={**register_headers, 'x-auth-request-groups':'EdgeWatch.Viewer'}, body=b'{}'))[0], 403)
+            self.assertEqual((await asgi_request(app, 'POST', '/api/v1/admin/voice/register', headers=register_headers, body=b'{}'))[0], 200)
 
 
 if __name__ == '__main__':
