@@ -231,6 +231,7 @@ def _service_check(name: str, row: dict[str, Any]) -> dict[str, Any]:
 def _endpoint_check(row: dict[str, Any]) -> list[dict[str, Any]]:
     name = _text(row.get("name"), "Endpoint")
     ok = row.get("ok")
+    standby = bool(row.get("standby"))
     pending = bool(row.get("pending"))
     retry_summary = f"Confirming endpoint failure ({row.get('failure_attempts')}/{row.get('required_attempts')} attempts)."
     latency = row.get("latency_ms")
@@ -242,14 +243,18 @@ def _endpoint_check(row: dict[str, Any]) -> list[dict[str, Any]]:
             identifier=f"endpoint-{name}",
             category="Endpoint",
             title=name,
-            status="healthy" if ok is True else "unavailable" if ok is False else "unknown",
+            status="healthy" if ok is True or standby else "unavailable" if ok is False else "unknown",
             summary=(
+                "Standby offline as expected." if standby and ok is False else
+                "Standby availability is being checked." if standby and ok is None else
                 retry_summary if pending else f"Endpoint reachable{latency_text}."
                 if ok is True else f"Endpoint check failed with status {status_text}."
                 if ok is False else "Awaiting a confirmed endpoint result."
             ),
             detail=detail,
             impact=(
+                "This standby may remain offline while the primary serves users."
+                if standby and ok is not True else
                 "The configured endpoint responded within its accepted HTTP status range."
                 if ok is True
                 else "Users may be unable to reach the service represented by this endpoint."
@@ -257,10 +262,10 @@ def _endpoint_check(row: dict[str, Any]) -> list[dict[str, Any]]:
             ),
             action=(
                 "No action required."
-                if ok
+                if ok or standby
                 else "Verify DNS, Caddy routing, the private path, and the destination service."
             ),
-            affects_users=ok is False,
+            affects_users=ok is False and not standby,
             source="configured URL check",
         )
     ]
@@ -362,10 +367,17 @@ def _topology_service_status(
             )
         )
 
-    known = [healthy for _name, healthy, _detail in requirements if healthy is not None]
+    evaluated = requirements
+    if definition.check_policy == "any" and definition.check_names:
+        peer_requirements = requirements[:1] if definition.peer_name else []
+        endpoints = requirements[len(peer_requirements):]
+        signals = [value for _name, value, _detail in endpoints]
+        available = True if True in signals else False if all(value is False for value in signals) else None
+        evaluated = peer_requirements + [("Any configured service path", available, "primary / standby")]
+    known = [healthy for _name, healthy, _detail in evaluated if healthy is not None]
     if not requirements or not known:
         status = "unknown"
-    elif all(known) and len(known) == len(requirements):
+    elif all(known) and len(known) == len(evaluated):
         status = "healthy"
     elif all(known):
         status = "unknown"
@@ -380,7 +392,7 @@ def _topology_service_status(
     ) or "No live dependency requirements were configured."
 
     if status == "healthy":
-        summary = "All configured live dependencies are healthy."
+        summary = "A configured service path is healthy." if definition.check_policy == "any" else "All configured live dependencies are healthy."
         impact = f"{definition.name} should be reachable through its configured {definition.path} path."
         action = "No action required."
     elif status == "degraded":

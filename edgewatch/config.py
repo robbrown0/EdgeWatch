@@ -24,6 +24,7 @@ class URLCheck:
     retry_delay_seconds: float = 2.0
     follow_redirects: bool = True
     response_contains: str = ""
+    standby: bool = False
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,7 @@ class TopologyService:
     link_label: str = "TCP"
     impact_priority: int = 50
     impact_label: str = ""
+    check_policy: str = "all"
 
 
 @dataclass(frozen=True)
@@ -347,6 +349,9 @@ def load_config(path: str | Path) -> AppConfig:
 
     checks: list[URLCheck] = []
     for item in raw.get("url_checks", []):
+        standby = item.get("standby", False)
+        if type(standby) is not bool:
+            raise ValueError("url_checks.standby must be a boolean")
         checks.append(
             URLCheck(
                 name=str(item["name"]).strip(),
@@ -360,6 +365,7 @@ def load_config(path: str | Path) -> AppConfig:
                 retry_delay_seconds=max(1.0, min(60.0, float(item.get("retry_delay_seconds", 2.0)))),
                 follow_redirects=bool(item.get("follow_redirects", True)),
                 response_contains=str(item.get("response_contains", ""))[:512],
+                standby=standby,
             )
         )
 
@@ -414,6 +420,9 @@ def load_config(path: str | Path) -> AppConfig:
 
     topology_services: list[TopologyService] = []
     for item in raw.get("topology_services", []):
+        check_policy = str(item.get("check_policy", "all")).strip().lower()
+        if check_policy not in {"all", "any"}:
+            raise ValueError(f"Invalid topology check policy: {check_policy}")
         path_name = str(item.get("path", "wireguard")).strip().lower()
         if path_name not in {"wireguard", "edge"}:
             raise ValueError(f"Invalid topology service path: {path_name}")
@@ -427,6 +436,7 @@ def load_config(path: str | Path) -> AppConfig:
                 link_label=str(item.get("link_label", "TCP")).strip()[:80] or "TCP",
                 impact_priority=max(0, min(100, int(item.get("impact_priority", 50)))),
                 impact_label=str(item.get("impact_label", "")).strip()[:60],
+                check_policy=check_policy,
             )
         )
 

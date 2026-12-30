@@ -2076,7 +2076,7 @@ class Collector:
             )
 
         for check in urls:
-            if check.get("ok") is False:
+            if check.get("ok") is False and not check.get("standby"):
                 add(
                     "high", "Edge services", f"Endpoint check failed: {check.get('name')}",
                     f"{check.get('status')}: {check.get('detail', 'unreachable')}.",
@@ -2469,6 +2469,7 @@ class Collector:
                         "link_label": service.link_label,
                         "impact_priority": service.impact_priority,
                         "impact_label": service.impact_label,
+                        "check_policy": service.check_policy,
                     }
                     for service in self.config.topology_services
                 ],

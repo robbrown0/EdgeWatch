@@ -2056,17 +2056,19 @@ function renderServices(snapshot) {
     left.appendChild(node("small", "", check.url));
     item.appendChild(left);
     const side = node("div", "endpoint-side");
-    side.appendChild(node("span", `health-dot${check.ok === false ? " bad" : check.pending || check.ok == null ? " warn" : ""}`));
-    const latency = check.pending ? `Retrying ${check.failure_attempts}/${check.required_attempts}` : check.latency_ms === null || check.latency_ms === undefined ? String(check.status) : `${check.latency_ms} ms`;
+    side.appendChild(node("span", `health-dot${!check.standby && check.ok === false ? " bad" : !check.standby && (check.pending || check.ok == null) ? " warn" : ""}`));
+    const latency = check.standby ? check.ok === true ? "Standby online" : check.ok === false ? "Standby · offline expected" : "Standby · checking" : check.pending ? `Retrying ${check.failure_attempts}/${check.required_attempts}` : check.latency_ms === null || check.latency_ms === undefined ? String(check.status) : `${check.latency_ms} ms`;
     side.appendChild(node("strong", "", latency));
     const cert = check.certificate || {};
-    if (check.pending) side.appendChild(node("small", "", check.ok === true ? "Last confirmed healthy" : "Awaiting confirmation"));
+    if (check.pending && !check.standby) side.appendChild(node("small", "", check.ok === true ? "Last confirmed healthy" : "Awaiting confirmation"));
     if (cert.days_remaining !== null && cert.days_remaining !== undefined) side.appendChild(node("small", "", `TLS ${number(cert.days_remaining).toFixed(1)}d`));
     item.appendChild(side);
     list.appendChild(item);
   }
-  const ok = endpoints.filter((item) => item.ok).length;
-  $("endpointSummary").textContent = `${ok}/${endpoints.length} reachable`;
+  const required = endpoints.filter((item) => !item.standby);
+  const ok = required.filter((item) => item.ok).length;
+  const standbyCount = endpoints.length - required.length;
+  $("endpointSummary").textContent = `${ok}/${required.length} reachable${standbyCount ? ` · ${standbyCount} standby` : ""}`;
 }
 
 function renderPeers(snapshot) {
@@ -3124,7 +3126,7 @@ function inventoryGroups(snapshot) {
   function endpoint(item, label) {
     try {
       const u = new URL(item.url);
-      group(u.hostname).items.add(label + " · " + item.name + (item.ok === true ? " · healthy" : item.ok === false ? " · check failed" : ""));
+      group(u.hostname).items.add(label + " · " + item.name + (item.standby && item.ok === false ? " · standby offline (expected)" : item.ok === true ? " · healthy" : item.ok === false ? " · check failed" : ""));
     } catch {}
   }
   for (const item of snapshot.plex?.servers || []) endpoint(item, "Plex");
@@ -9906,6 +9908,7 @@ function renderOperationsConsole(snapshot) {
   const consoleView = document.getElementById("ops-console");
   if (!consoleView) return;
   const checks = snapshot.url_checks || [];
+  const requiredChecks = checks.filter(item => !item.standby);
   const services = snapshot.plex?.servers || [];
   const sessions = snapshot.plex?.sessions || [];
   const open = (snapshot.posture?.insights || []).filter(item => !item.acknowledged && number(item.score) > 0);
@@ -9915,7 +9918,7 @@ function renderOperationsConsole(snapshot) {
   const readings = {
     "ops-state": ({healthy: "Operational", degraded: "Degraded", unavailable: "Unavailable", unknown: "Unknown"})[status] || "Unknown",
     "ops-time": Number.isFinite(time.getTime()) ? "Updated " + time.toLocaleTimeString() : "",
-    "ops-checks": checks.length ? checks.filter(item => item.ok).length + "/" + checks.length : "—",
+    "ops-checks": requiredChecks.length ? requiredChecks.filter(item => item.ok).length + "/" + requiredChecks.length : "—",
     "ops-streams": sessions.filter(item => item.state === "playing").length,
     "ops-servers": services.length ? services.filter(item => item.ok).length + " of " + services.length + " servers responding" : "No Plex data",
     "ops-findings": open.length,
@@ -9934,6 +9937,7 @@ function renderOperationsConsole(snapshot) {
   }
   const issues = open.map(item => item.title).filter(Boolean);
   for (const check of checks) {
+    if (check.standby) continue;
     if (check.ok === false) issues.push(check.name + " check failed");
     else if (check.pending) issues.push(check.name + `: confirming failure (${check.failure_attempts}/${check.required_attempts})`);
   }

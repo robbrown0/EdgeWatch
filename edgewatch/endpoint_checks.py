@@ -51,6 +51,7 @@ class EndpointChecks:
             if state.confirmed is None:
                 row["ok"] = None
             row.update(
+                standby=check.standby,
                 pending=0 < state.failures < check.failure_retries + 1,
                 failure_attempts=state.failures,
                 required_attempts=check.failure_retries + 1,
