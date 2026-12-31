@@ -2489,6 +2489,7 @@ class Collector:
                         "impact_label": service.impact_label,
                         "check_policy": service.check_policy,
                         "critical_when_unavailable": service.critical_when_unavailable,
+                        "critical_when_degraded": service.critical_when_degraded,
                     }
                     for service in self.config.topology_services
                 ],

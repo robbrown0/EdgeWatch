@@ -58,6 +58,7 @@ class TopologyService:
     impact_label: str = ""
     check_policy: str = "all"
     critical_when_unavailable: bool = False
+    critical_when_degraded: bool = False
 
 
 @dataclass(frozen=True)
@@ -424,6 +425,9 @@ def load_config(path: str | Path) -> AppConfig:
         critical_when_unavailable = item.get("critical_when_unavailable", False)
         if not isinstance(critical_when_unavailable, bool):
             raise ValueError("Topology critical_when_unavailable must be a boolean")
+        critical_when_degraded = item.get("critical_when_degraded", False)
+        if not isinstance(critical_when_degraded, bool):
+            raise ValueError("Topology critical_when_degraded must be a boolean")
         check_policy = str(item.get("check_policy", "all")).strip().lower()
         if check_policy not in {"all", "any"}:
             raise ValueError(f"Invalid topology check policy: {check_policy}")
@@ -442,6 +446,7 @@ def load_config(path: str | Path) -> AppConfig:
                 impact_label=str(item.get("impact_label", "")).strip()[:60],
                 check_policy=check_policy,
                 critical_when_unavailable=critical_when_unavailable,
+                critical_when_degraded=critical_when_degraded,
             )
         )
 

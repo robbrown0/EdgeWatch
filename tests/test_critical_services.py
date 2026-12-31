@@ -9,7 +9,7 @@ from unittest.mock import patch
 from edgewatch.collector import Collector
 from edgewatch.config import AppConfig, TopologyService, load_config
 from edgewatch.voice import VoiceManager
-from edgewatch.voice_impact import critical_service_findings
+from edgewatch.voice_impact import critical_service_findings, impact_sentences
 from tests import test_config_and_risk as risk_fixtures
 from tests import test_voice as voice_fixtures
 
@@ -28,6 +28,7 @@ def outage_snapshot():
 class CriticalServiceTests(unittest.TestCase):
     def test_opt_in_is_explicit_and_strictly_typed(self):
         self.assertFalse(TopologyService('Existing service').critical_when_unavailable)
+        self.assertFalse(TopologyService('Existing service').critical_when_degraded)
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'config.toml'
             text = '[[topology_services]]\nname = "Plex"\ncritical_when_unavailable = true\n'
@@ -37,6 +38,48 @@ class CriticalServiceTests(unittest.TestCase):
                 path.write_text(text.replace('= true', '= ' + value))
                 with self.assertRaises(ValueError):
                     load_config(path)
+            path.write_text(text + 'critical_when_degraded = true\n')
+            self.assertTrue(load_config(path).topology_services[0].critical_when_degraded)
+            path.write_text(text + 'critical_when_degraded = "false"\n')
+            with self.assertRaises(ValueError):
+                load_config(path)
+
+    def test_media_server_and_other_user_services_have_the_same_escalation(self):
+        for name in ('Media Server', 'Arrify', 'Media requests', 'Smokin Joes'):
+            with self.subTest(name=name):
+                s = outage_snapshot()
+                s['topology']['services'][0].update(name=name, impact_label=name)
+                row = critical_service_findings(s)[0]
+                self.assertEqual(row['severity'], 'critical')
+                self.assertIn(name, row['title'])
+
+    def test_failed_required_alias_is_critical_even_when_another_path_works(self):
+        s = outage_snapshot()
+        service = s['topology']['services'][0]
+        service['critical_when_degraded'] = True
+        s['url_checks'][1]['ok'] = True
+        row = critical_service_findings(s)[0]
+        self.assertEqual(row['availability_state'], 'degraded')
+        self.assertEqual(row['title'], 'Service access degraded: PodFlix Plex. Failed: PodFlix public')
+        s['posture'] = {'insights': [row]}
+        self.assertEqual(list(VoiceManager.eligible(s, {'minimum_severity': 'critical'})),
+                         ['service-unavailable:PodFlix'])
+        s['wireguard'][0]['online'] = False
+        job = {'category': 'Tunnel', 'title': 'WireGuard peer offline: PodFlix'}
+        self.assertEqual(impact_sentences(job, s), ['PodFlix Plex access is degraded.'])
+
+    def test_degraded_alert_needs_confirmed_failed_path_and_respects_failover_policy(self):
+        s = outage_snapshot()
+        service = s['topology']['services'][0]
+        service.update(critical_when_degraded=True, check_policy='any')
+        s['url_checks'][1]['ok'] = True
+        self.assertEqual(critical_service_findings(s), [])  # Healthy failover serves users.
+        service['check_policy'] = 'all'
+        for update in ({'pending': True}, {'ok': None}, {'last_checked_epoch': 9000}, {'failure_attempts': 3}):
+            before = copy.deepcopy(s['url_checks'][0])
+            s['url_checks'][0].update(update)
+            self.assertEqual(critical_service_findings(s), [])
+            s['url_checks'][0] = before
 
     def test_running_tunnel_does_not_hide_confirmed_application_outage(self):
         s = outage_snapshot()
@@ -72,7 +115,7 @@ class CriticalServiceTests(unittest.TestCase):
     def test_primary_up_and_expected_standby_down_never_escalates(self):
         s = outage_snapshot()
         s['topology']['services'][0].update(name='Portal', check_policy='any',
-                                          check_names=['Primary', 'Backup'])
+                                          critical_when_degraded=True, check_names=['Primary', 'Backup'])
         s['url_checks'][0].update(name='Primary', ok=True)
         s['url_checks'][1].update(name='Backup', standby=True)
         self.assertEqual(critical_service_findings(s), [])
@@ -95,11 +138,19 @@ class CriticalServiceTests(unittest.TestCase):
                          ['service-unavailable:PodFlix'])
 
     def test_confirmed_outage_calls_after_delay_and_recovery_cancels_retry(self):
+        for partial in (False, True):
+            with self.subTest(partial=partial):
+                self.verify_call_flow(partial)
+
+    def verify_call_flow(self, partial):
         # Reuse the isolated fake-clock, database and dialer harness, never the provider.
         harness = voice_fixtures.VoiceTests()
         harness.setUp()
         try:
             s = outage_snapshot()
+            s['topology']['services'][0]['critical_when_degraded'] = True
+            if partial:
+                s['url_checks'][1]['ok'] = True
             s['posture'] = {'insights': critical_service_findings(s)}
             harness.configure()
             with patch.object(harness.manager, 'snapshot', return_value=s):
@@ -111,8 +162,10 @@ class CriticalServiceTests(unittest.TestCase):
                 harness.clock.return_value += 2
                 harness.manager.tick()
                 harness.dialer.assert_called_once()
-                self.assertIn('Service unavailable: PodFlix Plex', harness.dialer.call_args.args[1])
-                s['url_checks'][0]['ok'] = True
+                expected = 'Service access degraded:' if partial else 'Service unavailable:'
+                self.assertIn(expected + ' PodFlix Plex', harness.dialer.call_args.args[1])
+                for check in s['url_checks']:
+                    check['ok'] = True
                 s['posture']['insights'] = critical_service_findings(s)
                 harness.clock.return_value += 301
                 harness.manager.tick()

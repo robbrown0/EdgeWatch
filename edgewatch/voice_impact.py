@@ -39,26 +39,28 @@ def _belongs_to_peer(service, peer, checks, topology):
     return False
 
 
+def _confirmed_value(check, snapshot):
+    fresh = True
+    if check.get('last_checked_epoch') is not None and snapshot.get('generated_epoch') is not None:
+        try:
+            age = float(snapshot['generated_epoch']) - float(check['last_checked_epoch'])
+            fresh = -30 <= age <= 600
+        except (ValueError, TypeError):
+            fresh = False
+    value = check.get('ok')
+    confirmed = not check.get('pending') and fresh and isinstance(value, bool)
+    if confirmed and value is False:
+        try:
+            confirmed = int(check.get('failure_attempts', 1)) >= max(1, int(check.get('required_attempts', 1)))
+        except (ValueError, TypeError):
+            confirmed = False
+    return value if confirmed else None
+
+
 def service_availability(service, checks, snapshot):
     """Application outage requires fresh, confirmed failure of every monitored path."""
-    signals = []
-    for name in service.get('check_names', []):
-        check = checks.get(_text(name).casefold(), {})
-        fresh = True
-        if check.get('last_checked_epoch') is not None and snapshot.get('generated_epoch') is not None:
-            try:
-                age = float(snapshot['generated_epoch']) - float(check['last_checked_epoch'])
-                fresh = -30 <= age <= 600
-            except (ValueError, TypeError):
-                fresh = False
-        value = check.get('ok')
-        confirmed = not check.get('pending') and fresh and isinstance(value, bool)
-        if confirmed and value is False:
-            try:
-                confirmed = int(check.get('failure_attempts', 1)) >= max(1, int(check.get('required_attempts', 1)))
-            except (ValueError, TypeError):
-                confirmed = False
-        signals.append(value if confirmed else None)
+    signals = [_confirmed_value(checks.get(_text(name).casefold(), {}), snapshot)
+               for name in service.get('check_names', [])]
     if True in signals:
         return 'healthy'
     if signals and all(value is False for value in signals):
@@ -72,20 +74,31 @@ def critical_service_findings(snapshot):
     checks = {_text(row.get('name')).casefold(): row for row in snapshot.get('url_checks', []) if isinstance(row, dict)}
     findings = []
     for service in topology.get('services', []):
-        if not isinstance(service, dict) or service.get('critical_when_unavailable') is not True or not service.get('name'):
+        if not isinstance(service, dict) or not service.get('name'):
             continue
-        if service_availability(service, checks, snapshot) != 'unavailable':
+        state = service_availability(service, checks, snapshot)
+        failed_paths = [name for name in service.get('check_names', [])
+                        if _confirmed_value(checks.get(_text(name).casefold(), {}), snapshot) is False]
+        if state == 'unavailable' and service.get('critical_when_unavailable') is True:
+            title_prefix = 'Service unavailable: '
+        elif (failed_paths and service.get('critical_when_degraded') is True
+              and service.get('check_policy', 'all') == 'all'):
+            state = 'degraded'
+            title_prefix = 'Service access degraded: '
+        else:
             continue
         label = _text(service.get('impact_label') or service['name'], 60).rstrip('.!?')
         roots = [f"wg-{peer['name']}" for peer in snapshot.get('wireguard', [])
                  if isinstance(peer, dict) and peer.get('name') and peer.get('online') is False
                  and _belongs_to_peer(service, peer, checks, topology)]
         findings.append({'severity': 'critical', 'category': 'Availability',
-                         'title': f'Service unavailable: {label}',
-                         'detail': 'All monitored service paths have confirmed failures: '
-                                   + ', '.join(service.get('check_names', [])) + '.',
+                         'title': title_prefix + label + ('. Failed: ' + _text(', '.join(failed_paths), 100)
+                                                         if state == 'degraded' else ''),
+                         'detail': 'Confirmed failed service paths: ' + ', '.join(failed_paths) + '.',
                          'remediation': 'Check the application, its public endpoints, proxy and tunnel routing.',
                          'fingerprint': 'service-unavailable:' + _text(service['name']),
+                         'availability_state': state, 'impact_label': label,
+                         'impact_priority': service.get('impact_priority', 50),
                          'root_cause_fingerprints': roots})
     return findings
 
@@ -124,8 +137,14 @@ def service_impact(job, snapshot):
 
 def impact_sentences(job, snapshot):
     names, state = service_impact(job, snapshot)
-    if names:
-        return [name + ' is unavailable.' for name in names]
+    sentences = [name + ' is unavailable.' for name in names]
+    root = 'wg-' + _text(job.get('title')).removeprefix('WireGuard peer offline:').strip()
+    degraded = [row for row in critical_service_findings(snapshot) if row['availability_state'] == 'degraded'
+                and (job.get('category') != 'Tunnel' or root in row['root_cause_fingerprints'])]
+    degraded.sort(key=lambda row: (-int(row['impact_priority']), row['impact_label'].casefold()))
+    sentences.extend(row['impact_label'] + ' access is degraded.' for row in degraded)
+    if sentences:
+        return sentences[:3]
     if state == 'healthy':
         return ['The monitored high impact services are still reachable.']
     return ['Service impact is still being checked.']
