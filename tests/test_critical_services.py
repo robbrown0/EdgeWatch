@@ -67,6 +67,11 @@ class CriticalServiceTests(unittest.TestCase):
         s['wireguard'][0]['online'] = False
         job = {'category': 'Tunnel', 'title': 'WireGuard peer offline: PodFlix'}
         self.assertEqual(impact_sentences(job, s), ['PodFlix Plex access is degraded.'])
+        # Impact-summary opt-out never suppresses the separate Critical incident.
+        for priority in (0, 'invalid'):
+            service['impact_priority'] = priority
+            self.assertEqual(len(critical_service_findings(s)), 1)
+            self.assertEqual(impact_sentences(job, s), ['Service impact is still being checked.'])
 
     def test_degraded_alert_needs_confirmed_failed_path_and_respects_failover_policy(self):
         s = outage_snapshot()

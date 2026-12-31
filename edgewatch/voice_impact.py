@@ -140,6 +140,7 @@ def impact_sentences(job, snapshot):
     sentences = [name + ' is unavailable.' for name in names]
     root = 'wg-' + _text(job.get('title')).removeprefix('WireGuard peer offline:').strip()
     degraded = [row for row in critical_service_findings(snapshot) if row['availability_state'] == 'degraded'
+                and isinstance(row['impact_priority'], int) and row['impact_priority'] > 0
                 and (job.get('category') != 'Tunnel' or root in row['root_cause_fingerprints'])]
     degraded.sort(key=lambda row: (-int(row['impact_priority']), row['impact_label'].casefold()))
     sentences.extend(row['impact_label'] + ' access is degraded.' for row in degraded)
