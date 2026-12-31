@@ -57,6 +57,7 @@ class TopologyService:
     impact_priority: int = 50
     impact_label: str = ""
     check_policy: str = "all"
+    critical_when_unavailable: bool = False
 
 
 @dataclass(frozen=True)
@@ -420,6 +421,9 @@ def load_config(path: str | Path) -> AppConfig:
 
     topology_services: list[TopologyService] = []
     for item in raw.get("topology_services", []):
+        critical_when_unavailable = item.get("critical_when_unavailable", False)
+        if not isinstance(critical_when_unavailable, bool):
+            raise ValueError("Topology critical_when_unavailable must be a boolean")
         check_policy = str(item.get("check_policy", "all")).strip().lower()
         if check_policy not in {"all", "any"}:
             raise ValueError(f"Invalid topology check policy: {check_policy}")
@@ -437,6 +441,7 @@ def load_config(path: str | Path) -> AppConfig:
                 impact_priority=max(0, min(100, int(item.get("impact_priority", 50)))),
                 impact_label=str(item.get("impact_label", "")).strip()[:60],
                 check_policy=check_policy,
+                critical_when_unavailable=critical_when_unavailable,
             )
         )
 

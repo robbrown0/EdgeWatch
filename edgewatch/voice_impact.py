@@ -39,6 +39,57 @@ def _belongs_to_peer(service, peer, checks, topology):
     return False
 
 
+def service_availability(service, checks, snapshot):
+    """Application outage requires fresh, confirmed failure of every monitored path."""
+    signals = []
+    for name in service.get('check_names', []):
+        check = checks.get(_text(name).casefold(), {})
+        fresh = True
+        if check.get('last_checked_epoch') is not None and snapshot.get('generated_epoch') is not None:
+            try:
+                age = float(snapshot['generated_epoch']) - float(check['last_checked_epoch'])
+                fresh = -30 <= age <= 600
+            except (ValueError, TypeError):
+                fresh = False
+        value = check.get('ok')
+        confirmed = not check.get('pending') and fresh and isinstance(value, bool)
+        if confirmed and value is False:
+            try:
+                confirmed = int(check.get('failure_attempts', 1)) >= max(1, int(check.get('required_attempts', 1)))
+            except (ValueError, TypeError):
+                confirmed = False
+        signals.append(value if confirmed else None)
+    if True in signals:
+        return 'healthy'
+    if signals and all(value is False for value in signals):
+        return 'unavailable'
+    return 'unknown'
+
+
+def critical_service_findings(snapshot):
+    """Explicitly configured user-facing outages, independently of tunnel health."""
+    topology = snapshot.get('topology') or {}
+    checks = {_text(row.get('name')).casefold(): row for row in snapshot.get('url_checks', []) if isinstance(row, dict)}
+    findings = []
+    for service in topology.get('services', []):
+        if not isinstance(service, dict) or service.get('critical_when_unavailable') is not True or not service.get('name'):
+            continue
+        if service_availability(service, checks, snapshot) != 'unavailable':
+            continue
+        label = _text(service.get('impact_label') or service['name'], 60).rstrip('.!?')
+        roots = [f"wg-{peer['name']}" for peer in snapshot.get('wireguard', [])
+                 if isinstance(peer, dict) and peer.get('name') and peer.get('online') is False
+                 and _belongs_to_peer(service, peer, checks, topology)]
+        findings.append({'severity': 'critical', 'category': 'Availability',
+                         'title': f'Service unavailable: {label}',
+                         'detail': 'All monitored service paths have confirmed failures: '
+                                   + ', '.join(service.get('check_names', [])) + '.',
+                         'remediation': 'Check the application, its public endpoints, proxy and tunnel routing.',
+                         'fingerprint': 'service-unavailable:' + _text(service['name']),
+                         'root_cause_fingerprints': roots})
+    return findings
+
+
 def service_impact(job, snapshot):
     """Return up to three failed services; never equate a lost peer with application failure."""
     topology = snapshot.get('topology') or {}
@@ -61,33 +112,12 @@ def service_impact(job, snapshot):
             continue
         if peer is not None and not _belongs_to_peer(service, peer, checks, topology):
             continue
-        signals = []
-        for name in service.get('check_names', []):
-            check = checks.get(_text(name).casefold(), {})
-            fresh = True
-            if check.get('last_checked_epoch') is not None and snapshot.get('generated_epoch') is not None:
-                try:
-                    age = float(snapshot['generated_epoch']) - float(check['last_checked_epoch'])
-                    fresh = -30 <= age <= 600
-                except (ValueError, TypeError):
-                    fresh = False
-            value = check.get('ok')
-            confirmed = not check.get('pending') and fresh and isinstance(value, bool)
-            if confirmed and value is False:
-                try:
-                    confirmed = int(check.get('failure_attempts', 1)) >= max(1, int(check.get('required_attempts', 1)))
-                except (ValueError, TypeError):
-                    confirmed = False
-            signals.append(value if confirmed else None)
-        if True in signals:
-            states.append('healthy')
-        elif signals and all(value is False for value in signals):
-            states.append('unavailable')
+        state = service_availability(service, checks, snapshot)
+        states.append(state)
+        if state == 'unavailable':
             label = _text(service.get('impact_label') or service['name'], 60).rstrip('.!?')
             key = _text(service['name']).casefold()
             failed[key] = max(failed.get(key, (0, label)), (priority, label))
-        else:
-            states.append('unknown')
     names = [label for _priority, label in sorted(failed.values(), key=lambda row: (-row[0], row[1].casefold()))[:3]]
     return names, 'unavailable' if names else 'healthy' if states and all(s == 'healthy' for s in states) else 'unknown'
 

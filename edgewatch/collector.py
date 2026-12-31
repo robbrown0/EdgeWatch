@@ -21,6 +21,7 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -60,6 +61,7 @@ from .threats import (
     merge_threat_assessments,
     threat_findings,
 )
+from .voice_impact import critical_service_findings
 from .voice_listener import managed_voice_listener
 
 CommandRunner = Callable[[list[str], float], tuple[int, str, str]]
@@ -1833,6 +1835,8 @@ class Collector:
         linode: dict[str, object],
         geoip_status: dict[str, object],
         dns_alignment: list[dict[str, object]],
+        proxy_routes: list | None = None,
+        generated_epoch: float | None = None,
     ) -> dict[str, object]:
         insights: list[dict[str, object]] = []
         category_score: Counter[str] = Counter()
@@ -2118,6 +2122,18 @@ class Collector:
                 "Verify the home peer service, Internet access, tunnel configuration, and keepalive.",
                 f"wg-{peer.get('name')}",
             )
+
+        service_snapshot = {
+            "generated_epoch": time.time() if generated_epoch is None else generated_epoch,
+            "url_checks": urls,
+            "wireguard": wireguard,
+            "topology": {"services": [asdict(service) for service in self.config.topology_services],
+                         "proxy_routes": proxy_routes or []},
+        }
+        for finding in critical_service_findings(service_snapshot):
+            add(finding["severity"], finding["category"], finding["title"], finding["detail"],
+                finding["remediation"], finding["fingerprint"])
+            insights[-1]["root_cause_fingerprints"] = finding["root_cause_fingerprints"]
 
         for server in plex.get("servers", []):
             if server.get("configured") and not server.get("ok"):
@@ -2426,8 +2442,10 @@ class Collector:
             "load15": round(load15, 2),
         }
 
+        proxy_routes = self._configured_proxy_routes()
         posture = self._risk_and_insights(
-            system, security, network, wireguard, url_checks, plex, linode, geoip_status, dns_alignment
+            system, security, network, wireguard, url_checks, plex, linode, geoip_status, dns_alignment,
+            proxy_routes=proxy_routes, generated_epoch=now_epoch,
         )
         snapshot: dict[str, object] = {
             "version": __version__,
@@ -2452,7 +2470,7 @@ class Collector:
                 "minimum_severity": self.config.notifications.minimum_severity,
             },
             "topology": {
-                "proxy_routes": self._configured_proxy_routes(),
+                "proxy_routes": proxy_routes,
                 "tcp_proxy_paths": self._tcp_proxy_paths(),
                 "wireguard_interface": (
                     self.config.wireguard_interfaces[0]
@@ -2470,6 +2488,7 @@ class Collector:
                         "impact_priority": service.impact_priority,
                         "impact_label": service.impact_label,
                         "check_policy": service.check_policy,
+                        "critical_when_unavailable": service.critical_when_unavailable,
                     }
                     for service in self.config.topology_services
                 ],

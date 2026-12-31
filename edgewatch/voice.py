@@ -191,8 +191,13 @@ class VoiceManager:
     @staticmethod
     def eligible(snapshot: dict, settings: dict) -> dict:
         allowed = {'critical'} if settings['minimum_severity'] == 'critical' else {'high', 'critical'}
-        return {str(row['fingerprint']): row for row in snapshot['posture']['insights']
-                if isinstance(row, dict) and row.get('fingerprint') and row.get('severity') in allowed}
+        candidates = {str(row['fingerprint']): row for row in snapshot['posture']['insights']
+                      if isinstance(row, dict) and row.get('fingerprint') and row.get('severity') in allowed}
+        # The tunnel call already explains affected services. Keep their dashboard findings,
+        # but do not place another call for every dependent application or endpoint alias.
+        roots = {key for key, row in candidates.items() if row.get('category') == 'Tunnel'}
+        return {key: row for key, row in candidates.items()
+                if not roots.intersection(row.get('root_cause_fingerprints') or [])}
 
     def reconcile(self, snapshot: dict, settings: dict, now: int) -> None:
         active = self.eligible(snapshot, settings)
