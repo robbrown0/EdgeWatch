@@ -1750,6 +1750,7 @@ function openStreamClientsDrawer(snapshot, options = {}) {
         for (const [label, value] of [
           ["Client", streamClientDisplayName(session)],
           ["Media detail", session.subtitle],
+          ["Channel", plexChannelLabel(session)],
           ["Playback mode", session.mode],
           ["Network", streamClientLocation(snapshot, session)],
           ["Address", ewNormalizeAddress(session.address)],
@@ -2601,6 +2602,7 @@ function openPeerInsight(peer) {
               "Server",
               session.server || "Unknown",
             ],
+            ["Channel", plexChannelLabel(session)],
             [
               "Progress",
               `${number(
@@ -5514,6 +5516,14 @@ function ewFormatBandwidth(value) {
   ).toLocaleString()} Kbps`;
 }
 
+function plexChannelLabel(session) {
+  const name = String(session.channel_name || "").trim();
+  const channelNumber = String(session.channel_number || "").trim();
+  if (name) return `Channel · ${channelNumber && !name.startsWith(channelNumber + " ") && name !== channelNumber ? channelNumber + " · " : ""}${name}`;
+  if (channelNumber) return `Channel · ${channelNumber}`;
+  return session.live ? "Live TV · Channel unavailable" : "";
+}
+
 function ewNormalizeAddress(value) {
   const address = String(
     value || ""
@@ -6002,6 +6012,9 @@ function renderPlex(snapshot) {
           || "Plex media"
       )
     );
+
+    const channel = plexChannelLabel(session);
+    if (channel) title.appendChild(node("small", "plex-channel-label", channel));
 
     const remaining =
       ewRemainingText(
@@ -9941,7 +9954,7 @@ function renderOperationsConsole(snapshot) {
   if (playbackList) {
     const playing = sessions.filter(item => item.state === "playing");
     renderPlaybackTable(playbackList, playing.map(s => [
-      s.title || "Untitled media", s.user || "Unknown user", s.server, s.mode, s.bandwidth_kbps
+      [s.title || "Untitled media", plexChannelLabel(s)].filter(Boolean).join(" · "), s.user || "Unknown user", s.server, s.mode, s.bandwidth_kbps
     ]), 4);
     playbackList.closest("section").hidden = !playing.length;
   }

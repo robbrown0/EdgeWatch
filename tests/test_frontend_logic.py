@@ -7,6 +7,22 @@ from pathlib import Path
 
 
 class FrontendLogicTests(unittest.TestCase):
+    def test_channel_labels_keep_program_metadata_optional_and_do_not_duplicate_numbers(self) -> None:
+        source = (Path(__file__).resolve().parents[1] / 'edgewatch/static/app.js').read_text()
+        function = source[source.index('function plexChannelLabel'):source.index('function ewNormalizeAddress')]
+        script = function + """
+console.log(JSON.stringify([
+ plexChannelLabel({channel_name:'BBS Space',channel_number:'161'}),
+ plexChannelLabel({channel_name:'161 - BBS - Space',channel_number:'161'}),
+ plexChannelLabel({channel_number:'12.1',live:true}),
+ plexChannelLabel({live:true}),
+ plexChannelLabel({title:'Movie'})
+]));
+"""
+        result = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
+        self.assertEqual(json.loads(result.stdout), ['Channel · 161 · BBS Space', 'Channel · 161 - BBS - Space',
+                                                    'Channel · 12.1', 'Live TV · Channel unavailable', ''])
+
     def test_unknown_plex_estimates_and_formatting_remain_unknown(self) -> None:
         source = (Path(__file__).resolve().parents[1] / 'edgewatch/static/app.js').read_text()
         helpers = source[source.index('function formatEstimatedMbps'):source.index('function streamClientDisplayName')]

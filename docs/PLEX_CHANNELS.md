@@ -1,0 +1,5 @@
+Plex sessions expose `channel_name`, `channel_number`, `channel_identifier` and `live` separately from the program title, episode subtitle and server name. Channel labels use the selected media entry's `channelTitle` or `channelCallSign`, with top-level metadata as fallback. Channel numbers and identifiers are preserved only when supplied explicitly. No program-to-channel inference or additional network request is required.
+
+The overview now-playing table includes the channel alongside the program title. Playback cards and client details show the same channel label. Explicit channel numbers are included without duplicating a number already present in the name. Ordinary library playback receives no channel label. Live sessions without a supplied channel label show `Live TV · Channel unavailable`; Plex sometimes omits this metadata even when a different simultaneous live session supplies it.
+
+These changes affect EdgeWatch and its API. Separately installed clients such as Plex Dash control their own rendering and may consume a different Plex response. Changing their display requires identifying that client or its underlying metadata source.

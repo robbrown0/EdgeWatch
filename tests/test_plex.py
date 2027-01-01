@@ -103,6 +103,27 @@ class PlexTests(unittest.TestCase):
             self.assertEqual(summary['bandwidth_kbps'], expected)
             self.assertEqual(summary['unknown_bandwidth_sessions'], 0)
 
+    def test_live_channel_uses_selected_media_and_preserves_program_title(self) -> None:
+        item = {'grandparentTitle': 'Space Series', 'title': 'Episode One', 'live': '1',
+                'Media': [{'channelCallSign': 'Other channel'},
+                          {'selected': True, 'channelCallSign': '161 - BBS - Space',
+                           'channelIdentifier': 'C251.example', 'channelNumber': '161'}]}
+        row = parse_sessions({'Metadata': [item]}, 'Test')[0]
+        self.assertEqual(row['title'], 'Space Series')
+        self.assertEqual(row['channel_name'], '161 - BBS - Space')
+        self.assertEqual(row['channel_number'], '161')
+        self.assertEqual(row['channel_identifier'], 'C251.example')
+        self.assertIs(row['live'], True)
+
+    def test_top_level_channel_fields_and_missing_metadata_are_explicit(self) -> None:
+        for item, expected in [({'live': 1}, ('', True)), ({'title': 'Movie'}, ('', False)),
+                               ({'channelTitle': 'ABC', 'live': True}, ('ABC', True)),
+                               ({'Media': {'channelCallSign': ' ABC\n Local ', 'protocol': 'hls',
+                                           'channelIdentifier': 'abc.example'}}, ('ABC Local', True))]:
+            with self.subTest(item=item):
+                row = parse_sessions({'Metadata': [item]}, 'Test')[0]
+                self.assertEqual((row['channel_name'], row['live']), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

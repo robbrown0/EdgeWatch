@@ -99,6 +99,25 @@ def _media_title(item: dict[str, Any]) -> tuple[str, str]:
     return primary, secondary
 
 
+def _channel_details(item: dict[str, Any]) -> dict[str, object]:
+    media_rows = [row for row in _as_list(item.get("Media")) if isinstance(row, dict)]
+    media = next((row for row in media_rows if _bool(row.get("selected"))), media_rows[0] if media_rows else {})
+
+    def field(*names: str) -> str:
+        for row in (media, item):
+            for name in names:
+                value = row.get(name)
+                if isinstance(value, (str, int)) and not isinstance(value, bool) and str(value).strip():
+                    return " ".join(str(value).split())[:160]
+        return ""
+
+    name = field("channelTitle", "channelCallSign")
+    identifier = field("channelIdentifier")
+    live = _bool(item.get("live")) or bool(identifier and str(media.get("protocol", "")).lower() == "hls")
+    return {"live": live, "channel_name": name, "channel_number": field("channelNumber"),
+            "channel_identifier": identifier}
+
+
 def _stream_decision(item: dict[str, Any]) -> tuple[str, str, str]:
     transcode = _as_dict(item.get("TranscodeSession"))
     media = _first_dict(item.get("Media"))
@@ -173,6 +192,7 @@ def parse_sessions(payload: dict[str, Any], server_name: str, now_epoch: int | N
                 "title": title,
                 "subtitle": subtitle,
                 "media_type": str(item.get("type") or "media"),
+                **_channel_details(item),
                 "state": str(player.get("state") or "playing").lower(),
                 "product": str(player.get("product") or ""),
                 "player": str(player.get("title") or player.get("product") or "Unknown player"),
