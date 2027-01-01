@@ -18,6 +18,41 @@ from .config import PlexServer
 
 LOG = logging.getLogger("edgewatch.plex")
 
+# A generous telemetry sanity ceiling, not a conversion rule or a streaming limit.
+# Plex can report corrupted reservations (e.g. 21,000,000 Kbps for 1080p live TV).
+MAX_SESSION_BANDWIDTH_KBPS = 10_000_000
+
+
+def _valid_bandwidth(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None or value == "":
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if isinstance(value, float) and value != parsed:
+        return None
+    return parsed if 0 <= parsed < MAX_SESSION_BANDWIDTH_KBPS else None
+
+
+def _session_bandwidth(session: dict, transcode: dict) -> dict[str, object]:
+    invalid = False
+    reported = None
+    for source, data in (("plex_session", session), ("plex_transcode", transcode)):
+        raw = data.get("bandwidth")
+        if raw is None or raw == "":
+            continue
+        value = _valid_bandwidth(raw)
+        if value is not None:
+            return {"bandwidth_kbps": value, "bandwidth_source": source,
+                    "bandwidth_status": "available", "reported_bandwidth_kbps": value}
+        invalid = True
+        if not isinstance(raw, bool):
+            with suppress(TypeError, ValueError, OverflowError):
+                reported = int(raw)
+    return {"bandwidth_kbps": None, "bandwidth_source": "",
+            "bandwidth_status": "invalid" if invalid else "missing", "reported_bandwidth_kbps": reported}
+
 
 def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
@@ -123,7 +158,7 @@ def parse_sessions(payload: dict[str, Any], server_name: str, now_epoch: int | N
         duration = max(0, _int(item.get("duration")))
         offset = max(0, _int(item.get("viewOffset")))
         progress = round(min(100.0, offset * 100 / duration), 1) if duration else 0.0
-        bandwidth = max(0, _int(session.get("bandwidth") or transcode.get("bandwidth")))
+        bandwidth = _session_bandwidth(session, transcode)
         location = str(player.get("location") or ("lan" if _bool(player.get("local")) else "wan")).lower()
 
         sessions.append(
@@ -151,7 +186,7 @@ def parse_sessions(payload: dict[str, Any], server_name: str, now_epoch: int | N
                 "audio_decision": audio_decision,
                 "source": _source_summary(item),
                 "output": _output_summary(item),
-                "bandwidth_kbps": bandwidth,
+                **bandwidth,
                 "progress_percent": progress,
                 "view_offset_ms": offset,
                 "duration_ms": duration,
@@ -471,7 +506,9 @@ def summarize_plex(servers: list[dict[str, object]]) -> dict[str, object]:
     direct_play = sum(1 for item in sessions if item.get("mode") == "Direct Play")
     direct_stream = sum(1 for item in sessions if item.get("mode") == "Direct Stream")
     transcode = sum(1 for item in sessions if item.get("mode") == "Transcode")
-    bandwidth = sum(_int(item.get("bandwidth_kbps")) for item in sessions)
+    bandwidths = [_valid_bandwidth(item.get("bandwidth_kbps")) for item in sessions]
+    known_bandwidth = sum(value for value in bandwidths if value is not None)
+    unknown_bandwidth = sum(value is None for value in bandwidths)
     return {
         "servers": servers,
         "sessions": sessions,
@@ -479,7 +516,9 @@ def summarize_plex(servers: list[dict[str, object]]) -> dict[str, object]:
         "direct_play": direct_play,
         "direct_stream": direct_stream,
         "transcode": transcode,
-        "bandwidth_kbps": bandwidth,
+        "bandwidth_kbps": None if unknown_bandwidth else known_bandwidth,
+        "known_bandwidth_kbps": known_bandwidth,
+        "unknown_bandwidth_sessions": unknown_bandwidth,
         "healthy_servers": sum(1 for server in servers if server.get("ok")),
         "server_count": len(servers),
     }

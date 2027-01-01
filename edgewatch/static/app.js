@@ -1540,6 +1540,7 @@ function formatMegabitsPerSecond(
 }
 
 function formatEstimatedMbps(value) {
+  if (value == null || value === "" || !Number.isFinite(Number(value)) || Number(value) < 0) return "Unavailable";
   const mbps = Math.max(
     0,
     number(value)
@@ -1616,11 +1617,15 @@ function plexTrafficEstimates(snapshot) {
   let activeRemoteCount = 0;
   let pausedRemoteCount = 0;
   let localCount = 0;
+  let activeUnknownCount = 0;
+  let pausedUnknownCount = 0;
 
   for (const session of sessions) {
     const scope = plexSessionScope(snapshot, session);
     const playbackState = String(session.state || "").toLowerCase();
-    const bandwidth = Math.max(0, number(session.bandwidth_kbps));
+    const rawBandwidth = session.bandwidth_kbps;
+    const known = rawBandwidth != null && rawBandwidth !== "" && Number.isFinite(Number(rawBandwidth)) && Number(rawBandwidth) >= 0;
+    const bandwidth = known ? Number(rawBandwidth) : 0;
 
     if (scope === "local") {
       localCount += 1;
@@ -1631,16 +1636,20 @@ function plexTrafficEstimates(snapshot) {
 
     if (playbackState === "paused") {
       pausedRemoteKbps += bandwidth;
+      if (!known) pausedUnknownCount += 1;
       pausedRemoteCount += 1;
     } else if (playbackState !== "stopped") {
       activeRemoteKbps += bandwidth;
+      if (!known) activeUnknownCount += 1;
       activeRemoteCount += 1;
     }
   }
 
   return {
-    activeMbps: activeRemoteKbps / 1000,
-    pausedMbps: pausedRemoteKbps / 1000,
+    activeMbps: activeUnknownCount ? null : activeRemoteKbps / 1000,
+    pausedMbps: pausedUnknownCount ? null : pausedRemoteKbps / 1000,
+    activeUnknownCount,
+    pausedUnknownCount,
     activeRemoteCount,
     pausedRemoteCount,
     localCount,
@@ -1920,7 +1929,9 @@ function renderTraffic(snapshot) {
     } local stream${estimates.localCount === 1 ? "" : "s"} excluded · ` +
     `measured over ${Math.max(1, average.samples)} live sample${
       average.samples === 1 ? "" : "s"
-    } (up to 30 seconds). Plex bitrate is an estimate and can differ during buffering.`;
+    } (up to 30 seconds). Plex bandwidth is a reservation estimate and can differ during buffering.` +
+    (estimates.activeUnknownCount + estimates.pausedUnknownCount
+      ? ` ${estimates.activeUnknownCount + estimates.pausedUnknownCount} remote stream estimate(s) unavailable.` : "");
 
   const usingLinode =
     network.monthly_transfer_source
@@ -2598,9 +2609,7 @@ function openPeerInsight(peer) {
             ],
             [
               "Bandwidth",
-              `${number(
-                session.bandwidth_kbps
-              ).toLocaleString()} Kbps`,
+              ewFormatBandwidth(session.bandwidth_kbps),
             ],
           ]) {
             const row = insightRow(label, value);
@@ -5482,6 +5491,7 @@ function modeClass(mode) {
 /* EdgeWatch Plex artwork cards */
 
 function ewFormatBandwidth(value) {
+  if (value == null || value === "" || typeof value === "boolean" || !Number.isFinite(Number(value)) || Number(value) < 0) return "Unavailable";
   const kbps = Math.max(
     0,
     number(value)
@@ -5783,9 +5793,9 @@ function renderPlex(snapshot) {
       ],
       [
         "Estimated Bandwidth",
-        ewFormatBandwidth(
-          plex.bandwidth_kbps
-        ),
+        number(plex.unknown_bandwidth_sessions)
+          ? `${ewFormatBandwidth(plex.known_bandwidth_kbps)} + unknown`
+          : ewFormatBandwidth(plex.bandwidth_kbps),
       ],
     ]
   ) {

@@ -7,6 +7,37 @@ from pathlib import Path
 
 
 class FrontendLogicTests(unittest.TestCase):
+    def test_unknown_plex_estimates_and_formatting_remain_unknown(self) -> None:
+        source = (Path(__file__).resolve().parents[1] / 'edgewatch/static/app.js').read_text()
+        helpers = source[source.index('function formatEstimatedMbps'):source.index('function streamClientDisplayName')]
+        formatter = source[source.index('function ewFormatBandwidth'):source.index('function ewNormalizeAddress')]
+        script = """
+function number(v) { return Number.isFinite(Number(v)) ? Number(v) : 0; }
+function ewNormalizeAddress(v) { return String(v || ''); }
+""" + helpers + formatter + """
+const s = {plex:{sessions:[
+  {location:'wan',state:'playing',bandwidth_kbps:null},
+  {location:'wan',state:'playing',bandwidth_kbps:8000},
+  {location:'wan',state:'paused',bandwidth_kbps:null},
+  {location:'wan',state:'stopped',bandwidth_kbps:null},
+  {location:'lan',state:'playing',bandwidth_kbps:null}
+]}};
+console.log(JSON.stringify({estimates:plexTrafficEstimates(s),
+  unknown:ewFormatBandwidth(null), zero:ewFormatBandwidth(0), valid:ewFormatBandwidth(21000),
+  unknownMbps:formatEstimatedMbps(null)}));
+"""
+        result = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
+        payload = json.loads(result.stdout)
+        self.assertIsNone(payload['estimates']['activeMbps'])
+        self.assertIsNone(payload['estimates']['pausedMbps'])
+        self.assertEqual(payload['estimates']['activeUnknownCount'], 1)
+        self.assertEqual(payload['estimates']['pausedUnknownCount'], 1)
+        self.assertEqual(payload['estimates']['localCount'], 1)
+        self.assertEqual(payload['unknown'], 'Unavailable')
+        self.assertEqual(payload['unknownMbps'], 'Unavailable')
+        self.assertIn('0 Kbps', payload['zero'])
+        self.assertIn('21.0 Mbps', payload['valid'])
+
     def test_remote_plex_estimates_exclude_local_sessions(self) -> None:
         app_path = Path(__file__).resolve().parents[1] / "edgewatch" / "static" / "app.js"
         source = app_path.read_text()
