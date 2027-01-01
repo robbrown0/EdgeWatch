@@ -21,6 +21,7 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -60,6 +61,8 @@ from .threats import (
     merge_threat_assessments,
     threat_findings,
 )
+from .voice_impact import critical_service_findings
+from .voice_listener import managed_voice_listener
 
 CommandRunner = Callable[[list[str], float], tuple[int, str, str]]
 
@@ -597,7 +600,7 @@ class Collector:
             ),
         }
     def _listeners(self) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
-        code, stdout, _stderr = self.command_runner(["ss", "-H", "-lntup"], 5.0)
+        code, stdout, _stderr = self.command_runner(["ss", "-H", "-lntupe"], 5.0)
         self.listener_scan_available = code == 0
         listeners = parse_ss_listeners(stdout)
         rows: list[dict[str, object]] = []
@@ -609,6 +612,10 @@ class Collector:
                 if protocol == "tcp"
                 else item.port in self.config.allowed_public_udp_ports
             )
+            managed_voice = managed_voice_listener(protocol, item.port, item.pid,
+                                                   voice_root=self.config.data_dir / 'control' / 'callcentric', inode=item.inode,
+                                                   socket_uid=item.uid, socket_cgroup=item.cgroup)
+            allowed = allowed or managed_voice
             row = {
                 "protocol": protocol,
                 "host": item.host,
@@ -620,6 +627,9 @@ class Collector:
                 "allowed": allowed or not item.public_bind,
             }
             rows.append(row)
+            if managed_voice:
+                row['service'] = 'EdgeWatch SIP' if item.port == 5072 else 'EdgeWatch voice media'
+                row['managed_by'] = 'edgewatch-web.service'
             if item.public_bind and not allowed:
                 unexpected.append(row)
         return rows, unexpected
@@ -1825,6 +1835,8 @@ class Collector:
         linode: dict[str, object],
         geoip_status: dict[str, object],
         dns_alignment: list[dict[str, object]],
+        proxy_routes: list | None = None,
+        generated_epoch: float | None = None,
     ) -> dict[str, object]:
         insights: list[dict[str, object]] = []
         category_score: Counter[str] = Counter()
@@ -1890,11 +1902,14 @@ class Collector:
         sshd = security.get("sshd", {})
         if sshd.get("available"):
             if sshd.get("password_authentication") != SSHD_DISABLED:
+                accepted = self.config.ssh_password_auth_score == 0
                 add(
-                    "high", "Identity", "SSH password authentication is enabled",
-                    f"Effective sshd value is {sshd.get('password_authentication')}.",
-                    "Verify key-based access, then set PasswordAuthentication no and validate sshd before reloading.",
-                    "ssh-password-enabled", 18,
+                    "low" if accepted else "high", "Identity", "SSH password authentication is enabled",
+                    f"Effective sshd value is {sshd.get('password_authentication')}."
+                    + (" Risk accepted by configured policy; SSH activity and availability remain monitored." if accepted else ""),
+                    "Maintain the documented SSH access controls and review this exception if exposure changes."
+                    if accepted else "Verify key-based access, then set PasswordAuthentication no and validate sshd before reloading.",
+                    "ssh-password-enabled", self.config.ssh_password_auth_score,
                 )
             root_login = str(sshd.get("permit_root_login") or "unknown")
             if root_login == "yes":
@@ -2065,7 +2080,7 @@ class Collector:
             )
 
         for check in urls:
-            if check.get("ok") is False:
+            if check.get("ok") is False and not check.get("standby"):
                 add(
                     "high", "Edge services", f"Endpoint check failed: {check.get('name')}",
                     f"{check.get('status')}: {check.get('detail', 'unreachable')}.",
@@ -2102,11 +2117,23 @@ class Collector:
         offline_peers = [peer for peer in wireguard if not peer.get("online")]
         for peer in offline_peers:
             add(
-                "high", "Tunnel", f"WireGuard peer offline: {peer.get('name')}",
+                "critical", "Tunnel", f"WireGuard peer offline: {peer.get('name')}",
                 f"Last handshake: {peer.get('latest_handshake') or 'never'}.",
                 "Verify the home peer service, Internet access, tunnel configuration, and keepalive.",
-                f"wg-{peer.get('name')}", 10,
+                f"wg-{peer.get('name')}",
             )
+
+        service_snapshot = {
+            "generated_epoch": time.time() if generated_epoch is None else generated_epoch,
+            "url_checks": urls,
+            "wireguard": wireguard,
+            "topology": {"services": [asdict(service) for service in self.config.topology_services],
+                         "proxy_routes": proxy_routes or []},
+        }
+        for finding in critical_service_findings(service_snapshot):
+            add(finding["severity"], finding["category"], finding["title"], finding["detail"],
+                finding["remediation"], finding["fingerprint"])
+            insights[-1]["root_cause_fingerprints"] = finding["root_cause_fingerprints"]
 
         for server in plex.get("servers", []):
             if server.get("configured") and not server.get("ok"):
@@ -2415,8 +2442,10 @@ class Collector:
             "load15": round(load15, 2),
         }
 
+        proxy_routes = self._configured_proxy_routes()
         posture = self._risk_and_insights(
-            system, security, network, wireguard, url_checks, plex, linode, geoip_status, dns_alignment
+            system, security, network, wireguard, url_checks, plex, linode, geoip_status, dns_alignment,
+            proxy_routes=proxy_routes, generated_epoch=now_epoch,
         )
         snapshot: dict[str, object] = {
             "version": __version__,
@@ -2441,7 +2470,7 @@ class Collector:
                 "minimum_severity": self.config.notifications.minimum_severity,
             },
             "topology": {
-                "proxy_routes": self._configured_proxy_routes(),
+                "proxy_routes": proxy_routes,
                 "tcp_proxy_paths": self._tcp_proxy_paths(),
                 "wireguard_interface": (
                     self.config.wireguard_interfaces[0]
@@ -2456,6 +2485,11 @@ class Collector:
                         "check_names": list(service.check_names),
                         "path": service.path,
                         "link_label": service.link_label,
+                        "impact_priority": service.impact_priority,
+                        "impact_label": service.impact_label,
+                        "check_policy": service.check_policy,
+                        "critical_when_unavailable": service.critical_when_unavailable,
+                        "critical_when_degraded": service.critical_when_degraded,
                     }
                     for service in self.config.topology_services
                 ],

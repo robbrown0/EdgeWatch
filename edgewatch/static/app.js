@@ -1540,6 +1540,7 @@ function formatMegabitsPerSecond(
 }
 
 function formatEstimatedMbps(value) {
+  if (value == null || value === "" || !Number.isFinite(Number(value)) || Number(value) < 0) return "Unavailable";
   const mbps = Math.max(
     0,
     number(value)
@@ -1616,11 +1617,15 @@ function plexTrafficEstimates(snapshot) {
   let activeRemoteCount = 0;
   let pausedRemoteCount = 0;
   let localCount = 0;
+  let activeUnknownCount = 0;
+  let pausedUnknownCount = 0;
 
   for (const session of sessions) {
     const scope = plexSessionScope(snapshot, session);
     const playbackState = String(session.state || "").toLowerCase();
-    const bandwidth = Math.max(0, number(session.bandwidth_kbps));
+    const rawBandwidth = session.bandwidth_kbps;
+    const known = rawBandwidth != null && rawBandwidth !== "" && Number.isFinite(Number(rawBandwidth)) && Number(rawBandwidth) >= 0;
+    const bandwidth = known ? Number(rawBandwidth) : 0;
 
     if (scope === "local") {
       localCount += 1;
@@ -1631,16 +1636,20 @@ function plexTrafficEstimates(snapshot) {
 
     if (playbackState === "paused") {
       pausedRemoteKbps += bandwidth;
+      if (!known) pausedUnknownCount += 1;
       pausedRemoteCount += 1;
     } else if (playbackState !== "stopped") {
       activeRemoteKbps += bandwidth;
+      if (!known) activeUnknownCount += 1;
       activeRemoteCount += 1;
     }
   }
 
   return {
-    activeMbps: activeRemoteKbps / 1000,
-    pausedMbps: pausedRemoteKbps / 1000,
+    activeMbps: activeUnknownCount ? null : activeRemoteKbps / 1000,
+    pausedMbps: pausedUnknownCount ? null : pausedRemoteKbps / 1000,
+    activeUnknownCount,
+    pausedUnknownCount,
     activeRemoteCount,
     pausedRemoteCount,
     localCount,
@@ -1741,6 +1750,7 @@ function openStreamClientsDrawer(snapshot, options = {}) {
         for (const [label, value] of [
           ["Client", streamClientDisplayName(session)],
           ["Media detail", session.subtitle],
+          ["Channel", plexChannelLabel(session)],
           ["Playback mode", session.mode],
           ["Network", streamClientLocation(snapshot, session)],
           ["Address", ewNormalizeAddress(session.address)],
@@ -1920,7 +1930,9 @@ function renderTraffic(snapshot) {
     } local stream${estimates.localCount === 1 ? "" : "s"} excluded · ` +
     `measured over ${Math.max(1, average.samples)} live sample${
       average.samples === 1 ? "" : "s"
-    } (up to 30 seconds). Plex bitrate is an estimate and can differ during buffering.`;
+    } (up to 30 seconds). Plex bandwidth is a reservation estimate and can differ during buffering.` +
+    (estimates.activeUnknownCount + estimates.pausedUnknownCount
+      ? ` ${estimates.activeUnknownCount + estimates.pausedUnknownCount} remote stream estimate(s) unavailable.` : "");
 
   const usingLinode =
     network.monthly_transfer_source
@@ -2056,17 +2068,19 @@ function renderServices(snapshot) {
     left.appendChild(node("small", "", check.url));
     item.appendChild(left);
     const side = node("div", "endpoint-side");
-    side.appendChild(node("span", `health-dot${check.ok === false ? " bad" : check.pending || check.ok == null ? " warn" : ""}`));
-    const latency = check.pending ? `Retrying ${check.failure_attempts}/${check.required_attempts}` : check.latency_ms === null || check.latency_ms === undefined ? String(check.status) : `${check.latency_ms} ms`;
+    side.appendChild(node("span", `health-dot${!check.standby && check.ok === false ? " bad" : !check.standby && (check.pending || check.ok == null) ? " warn" : ""}`));
+    const latency = check.standby ? check.ok === true ? "Standby online" : check.ok === false ? "Standby · offline expected" : "Standby · checking" : check.pending ? `Retrying ${check.failure_attempts}/${check.required_attempts}` : check.latency_ms === null || check.latency_ms === undefined ? String(check.status) : `${check.latency_ms} ms`;
     side.appendChild(node("strong", "", latency));
     const cert = check.certificate || {};
-    if (check.pending) side.appendChild(node("small", "", check.ok === true ? "Last confirmed healthy" : "Awaiting confirmation"));
+    if (check.pending && !check.standby) side.appendChild(node("small", "", check.ok === true ? "Last confirmed healthy" : "Awaiting confirmation"));
     if (cert.days_remaining !== null && cert.days_remaining !== undefined) side.appendChild(node("small", "", `TLS ${number(cert.days_remaining).toFixed(1)}d`));
     item.appendChild(side);
     list.appendChild(item);
   }
-  const ok = endpoints.filter((item) => item.ok).length;
-  $("endpointSummary").textContent = `${ok}/${endpoints.length} reachable`;
+  const required = endpoints.filter((item) => !item.standby);
+  const ok = required.filter((item) => item.ok).length;
+  const standbyCount = endpoints.length - required.length;
+  $("endpointSummary").textContent = `${ok}/${required.length} reachable${standbyCount ? ` · ${standbyCount} standby` : ""}`;
 }
 
 function renderPeers(snapshot) {
@@ -2588,6 +2602,7 @@ function openPeerInsight(peer) {
               "Server",
               session.server || "Unknown",
             ],
+            ["Channel", plexChannelLabel(session)],
             [
               "Progress",
               `${number(
@@ -2596,9 +2611,7 @@ function openPeerInsight(peer) {
             ],
             [
               "Bandwidth",
-              `${number(
-                session.bandwidth_kbps
-              ).toLocaleString()} Kbps`,
+              ewFormatBandwidth(session.bandwidth_kbps),
             ],
           ]) {
             const row = insightRow(label, value);
@@ -3124,7 +3137,7 @@ function inventoryGroups(snapshot) {
   function endpoint(item, label) {
     try {
       const u = new URL(item.url);
-      group(u.hostname).items.add(label + " · " + item.name + (item.ok === true ? " · healthy" : item.ok === false ? " · check failed" : ""));
+      group(u.hostname).items.add(label + " · " + item.name + (item.standby && item.ok === false ? " · standby offline (expected)" : item.ok === true ? " · healthy" : item.ok === false ? " · check failed" : ""));
     } catch {}
   }
   for (const item of snapshot.plex?.servers || []) endpoint(item, "Plex");
@@ -5480,6 +5493,7 @@ function modeClass(mode) {
 /* EdgeWatch Plex artwork cards */
 
 function ewFormatBandwidth(value) {
+  if (value == null || value === "" || typeof value === "boolean" || !Number.isFinite(Number(value)) || Number(value) < 0) return "Unavailable";
   const kbps = Math.max(
     0,
     number(value)
@@ -5500,6 +5514,14 @@ function ewFormatBandwidth(value) {
   return `${Math.round(
     kbps
   ).toLocaleString()} Kbps`;
+}
+
+function plexChannelLabel(session) {
+  const name = String(session.channel_name || "").trim();
+  const channelNumber = String(session.channel_number || "").trim();
+  if (name) return `Channel · ${channelNumber && !name.startsWith(channelNumber + " ") && name !== channelNumber ? channelNumber + " · " : ""}${name}`;
+  if (channelNumber) return `Channel · ${channelNumber}`;
+  return session.live ? "Live TV · Channel unavailable" : "";
 }
 
 function ewNormalizeAddress(value) {
@@ -5781,9 +5803,9 @@ function renderPlex(snapshot) {
       ],
       [
         "Estimated Bandwidth",
-        ewFormatBandwidth(
-          plex.bandwidth_kbps
-        ),
+        number(plex.unknown_bandwidth_sessions)
+          ? `${ewFormatBandwidth(plex.known_bandwidth_kbps)} + unknown`
+          : ewFormatBandwidth(plex.bandwidth_kbps),
       ],
     ]
   ) {
@@ -5990,6 +6012,9 @@ function renderPlex(snapshot) {
           || "Plex media"
       )
     );
+
+    const channel = plexChannelLabel(session);
+    if (channel) title.appendChild(node("small", "plex-channel-label", channel));
 
     const remaining =
       ewRemainingText(
@@ -9906,6 +9931,7 @@ function renderOperationsConsole(snapshot) {
   const consoleView = document.getElementById("ops-console");
   if (!consoleView) return;
   const checks = snapshot.url_checks || [];
+  const requiredChecks = checks.filter(item => !item.standby);
   const services = snapshot.plex?.servers || [];
   const sessions = snapshot.plex?.sessions || [];
   const open = (snapshot.posture?.insights || []).filter(item => !item.acknowledged && number(item.score) > 0);
@@ -9915,7 +9941,7 @@ function renderOperationsConsole(snapshot) {
   const readings = {
     "ops-state": ({healthy: "Operational", degraded: "Degraded", unavailable: "Unavailable", unknown: "Unknown"})[status] || "Unknown",
     "ops-time": Number.isFinite(time.getTime()) ? "Updated " + time.toLocaleTimeString() : "",
-    "ops-checks": checks.length ? checks.filter(item => item.ok).length + "/" + checks.length : "—",
+    "ops-checks": requiredChecks.length ? requiredChecks.filter(item => item.ok).length + "/" + requiredChecks.length : "—",
     "ops-streams": sessions.filter(item => item.state === "playing").length,
     "ops-servers": services.length ? services.filter(item => item.ok).length + " of " + services.length + " servers responding" : "No Plex data",
     "ops-findings": open.length,
@@ -9928,12 +9954,13 @@ function renderOperationsConsole(snapshot) {
   if (playbackList) {
     const playing = sessions.filter(item => item.state === "playing");
     renderPlaybackTable(playbackList, playing.map(s => [
-      s.title || "Untitled media", s.user || "Unknown user", s.server, s.mode, s.bandwidth_kbps
+      [s.title || "Untitled media", plexChannelLabel(s)].filter(Boolean).join(" · "), s.user || "Unknown user", s.server, s.mode, s.bandwidth_kbps
     ]), 4);
     playbackList.closest("section").hidden = !playing.length;
   }
   const issues = open.map(item => item.title).filter(Boolean);
   for (const check of checks) {
+    if (check.standby) continue;
     if (check.ok === false) issues.push(check.name + " check failed");
     else if (check.pending) issues.push(check.name + `: confirming failure (${check.failure_attempts}/${check.required_attempts})`);
   }

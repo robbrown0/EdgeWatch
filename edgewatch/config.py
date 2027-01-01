@@ -24,6 +24,7 @@ class URLCheck:
     retry_delay_seconds: float = 2.0
     follow_redirects: bool = True
     response_contains: str = ""
+    standby: bool = False
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,11 @@ class TopologyService:
     check_names: tuple[str, ...] = field(default_factory=tuple)
     path: str = "wireguard"
     link_label: str = "TCP"
+    impact_priority: int = 50
+    impact_label: str = ""
+    check_policy: str = "all"
+    critical_when_unavailable: bool = False
+    critical_when_degraded: bool = False
 
 
 @dataclass(frozen=True)
@@ -167,6 +173,7 @@ class AppConfig:
     allowed_public_tcp_ports: frozenset[int] = frozenset({22, 80, 443})
     allowed_public_udp_ports: frozenset[int] = frozenset({443, 51820})
     failed_ssh_warn: int = 10
+    ssh_password_auth_score: int = 18
     connection_warn: int = 250
     disk_warn_percent: float = 85.0
     inode_warn_percent: float = 85.0
@@ -344,6 +351,9 @@ def load_config(path: str | Path) -> AppConfig:
 
     checks: list[URLCheck] = []
     for item in raw.get("url_checks", []):
+        standby = item.get("standby", False)
+        if type(standby) is not bool:
+            raise ValueError("url_checks.standby must be a boolean")
         checks.append(
             URLCheck(
                 name=str(item["name"]).strip(),
@@ -357,6 +367,7 @@ def load_config(path: str | Path) -> AppConfig:
                 retry_delay_seconds=max(1.0, min(60.0, float(item.get("retry_delay_seconds", 2.0)))),
                 follow_redirects=bool(item.get("follow_redirects", True)),
                 response_contains=str(item.get("response_contains", ""))[:512],
+                standby=standby,
             )
         )
 
@@ -411,6 +422,15 @@ def load_config(path: str | Path) -> AppConfig:
 
     topology_services: list[TopologyService] = []
     for item in raw.get("topology_services", []):
+        critical_when_unavailable = item.get("critical_when_unavailable", False)
+        if not isinstance(critical_when_unavailable, bool):
+            raise ValueError("Topology critical_when_unavailable must be a boolean")
+        critical_when_degraded = item.get("critical_when_degraded", False)
+        if not isinstance(critical_when_degraded, bool):
+            raise ValueError("Topology critical_when_degraded must be a boolean")
+        check_policy = str(item.get("check_policy", "all")).strip().lower()
+        if check_policy not in {"all", "any"}:
+            raise ValueError(f"Invalid topology check policy: {check_policy}")
         path_name = str(item.get("path", "wireguard")).strip().lower()
         if path_name not in {"wireguard", "edge"}:
             raise ValueError(f"Invalid topology service path: {path_name}")
@@ -422,6 +442,11 @@ def load_config(path: str | Path) -> AppConfig:
                 check_names=_tuple_of_strings(item.get("check_names"), tuple()),
                 path=path_name,
                 link_label=str(item.get("link_label", "TCP")).strip()[:80] or "TCP",
+                impact_priority=max(0, min(100, int(item.get("impact_priority", 50)))),
+                impact_label=str(item.get("impact_label", "")).strip()[:60],
+                check_policy=check_policy,
+                critical_when_unavailable=critical_when_unavailable,
+                critical_when_degraded=critical_when_degraded,
             )
         )
 
@@ -483,6 +508,7 @@ def load_config(path: str | Path) -> AppConfig:
         allowed_public_tcp_ports=_port_set(security.get("allowed_public_tcp_ports"), frozenset({22, 80, 443})),
         allowed_public_udp_ports=_port_set(security.get("allowed_public_udp_ports"), frozenset({443, 51820})),
         failed_ssh_warn=max(1, int(security.get("failed_ssh_warn", 10))),
+        ssh_password_auth_score=max(0, min(100, int(security.get("ssh_password_auth_score", 18)))),
         connection_warn=max(10, int(security.get("connection_warn", 250))),
         disk_warn_percent=float(security.get("disk_warn_percent", 85.0)),
         inode_warn_percent=float(security.get("inode_warn_percent", 85.0)),

@@ -42,6 +42,9 @@ class Listener:
     public_bind: bool
     process: str = ""
     pid: int | None = None
+    inode: int | None = None
+    uid: int | None = None
+    cgroup: str = ''
 
 
 @dataclass(frozen=True)
@@ -218,6 +221,9 @@ def parse_ss_listeners(text: str) -> list[Listener]:
                 public_bind=is_public_bind(host),
                 process=process,
                 pid=pid,
+                inode=int(INODE_RE.search(line).group(1)) if INODE_RE.search(line) else None,
+                uid=int(UID_RE.search(line).group(1)) if UID_RE.search(line) else None,
+                cgroup=CGROUP_RE.search(line).group(1) if CGROUP_RE.search(line) else '',
             )
         )
     return listeners

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from edgewatch.collector import Collector
 from edgewatch.config import AppConfig, load_config
+from edgewatch.voice import VoiceManager
 
 
 class FakeGeoIP:
@@ -35,6 +36,7 @@ flow_recent_seconds = 75
 expected_public_hostnames = ["monitor.example.com"]
 [security]
 allowed_public_tcp_ports = [22, 443]
+ssh_password_auth_score = 0
 [notifications]
 enabled = true
 minimum_severity = "medium"
@@ -49,6 +51,11 @@ session_refresh = "Every 1 hour"
 [[plex_servers]]
 name = "Media Node A"
 url = "http://10.200.0.2:32400"
+[[topology_services]]
+name = "Music"
+peer_name = "Media Node A"
+impact_priority = 90
+impact_label = "Arrify music"
 """)
             config = load_config(path)
             self.assertEqual(config.sample_interval_seconds, 7)
@@ -56,7 +63,10 @@ url = "http://10.200.0.2:32400"
             self.assertEqual(config.flow_recent_seconds, 75)
             self.assertEqual(config.allowed_hosts, ("monitor.example.com",))
             self.assertEqual(config.allowed_public_tcp_ports, frozenset({22, 443}))
+            self.assertEqual(config.ssh_password_auth_score, 0)
             self.assertEqual(config.plex_servers[0].name, "Media Node A")
+            self.assertEqual(config.topology_services[0].impact_priority, 90)
+            self.assertEqual(config.topology_services[0].impact_label, "Arrify music")
             self.assertTrue(config.notifications.enabled)
             self.assertEqual(config.identity.directory_name, "Example Directory")
             self.assertEqual(
@@ -134,6 +144,37 @@ url = "http://10.200.0.2:32400"
             "1 active finding · 0 visibility notices.",
         )
         self.assertEqual(posture["active_findings"], 1)
+
+    def test_offline_tunnels_are_critical_and_eligible_for_critical_voice_alerts(self) -> None:
+        collector = Collector(AppConfig(), geoip_resolver=FakeGeoIP())
+        inputs = self.clean_inputs()
+        inputs["wireguard"] = [
+            {"name": name, "online": False, "latest_handshake": "2026-12-29T22:43:12+00:00"}
+            for name in ("PodFlix", "Media Server", "unr01")
+        ]
+        posture = collector._risk_and_insights(**inputs)
+        eligible = VoiceManager.eligible({"posture": posture}, {"minimum_severity": "critical"})
+        self.assertEqual(set(eligible), {"wg-PodFlix", "wg-Media Server", "wg-unr01"})
+        self.assertTrue(all(row["severity"] == "critical" for row in posture["insights"]))
+        inputs["wireguard"] = [{"name": "unr01", "online": True}]
+        recovered = collector._risk_and_insights(**inputs)
+        self.assertFalse(VoiceManager.eligible({"posture": recovered}, {"minimum_severity": "critical"}))
+
+    def test_accepted_ssh_password_risk_has_zero_weight_without_hiding_other_ssh_failures(self) -> None:
+        collector = Collector(AppConfig(ssh_password_auth_score=0), geoip_resolver=FakeGeoIP())
+        inputs = self.clean_inputs()
+        inputs["security"]["sshd"]["password_authentication"] = "yes"
+        posture = collector._risk_and_insights(**inputs)
+        self.assertEqual(posture["risk_score"], 0)
+        self.assertEqual(posture["active_findings"], 0)
+        self.assertEqual(posture["insights"][0]["score"], 0)
+        self.assertIn("Risk accepted", posture["insights"][0]["detail"])
+        inputs["security"]["sshd"]["permit_root_login"] = "yes"
+        inputs["security"]["ssh"]["failed_total"] = 100
+        inputs["security"]["services"] = [{"name": "ssh", "active": False}]
+        findings = {row["fingerprint"]: row for row in collector._risk_and_insights(**inputs)["insights"]}
+        for fingerprint in ("ssh-root-login", "ssh-failures", "service-ssh"):
+            self.assertGreater(findings[fingerprint]["score"], 0)
 
 
 if __name__ == "__main__":
